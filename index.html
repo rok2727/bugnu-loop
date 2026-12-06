@@ -144,6 +144,11 @@
   .times button { font-size: 12px; padding: 5px 10px; border-radius: 14px; font-family: -apple-system, sans-serif; }
   .times button.on { background: var(--blue); color: #001428; font-weight: 600; }
   .times .tbtns { display: flex; gap: 6px; }
+  /* v10.4: tinklelio taisymas („Čia 1“, poslinkis po 10 ms) */
+  .gridbar { display: flex; gap: 6px; margin: 8px 14px 0; padding: 6px; border-radius: 14px; background: rgba(255,159,28,.12); border: 1px solid rgba(255,159,28,.45); }
+  .gridbar button { flex: 1; font-size: 13px; padding: 10px 4px; white-space: nowrap; }
+  .gridbar #gridOne { flex: 1.6; background: var(--accent); color: #1a1000; font-weight: 700; }
+  .gridbar #gridDone { flex: 0 0 44px; }
 
   .ab { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 14px 0; }
   .abbox { background: var(--panel); border-radius: 12px; padding: 8px; }
@@ -350,6 +355,12 @@
       <div class="h" id="hB"><i>B</i></div>
     </div>
     <div class="times mono"><span id="tCur">0:00.0</span><span class="tbtns"><button id="zoomBtn">🔍 Priartinti</button><button id="snapBtn" class="hidden">🧲 Taktai</button></span><span id="tDur">0:00.0</span></div>
+    <div class="gridbar hidden" id="gridBar">
+      <button id="gridEarly" aria-label="Visą tinklelį 10 ms anksčiau">◀ 10 ms</button>
+      <button id="gridOne">📍 Čia „1“</button>
+      <button id="gridLate" aria-label="Visą tinklelį 10 ms vėliau">10 ms ▶</button>
+      <button id="gridDone" aria-label="Baigti taisyti tinklelį">✓</button>
+    </div>
 
     <div class="ab">
       <div class="abbox">
@@ -420,6 +431,7 @@
     <div class="sheet-t">Ritmas iš įrašo (dūžiai ir takto „1“)</div>
     <div class="hint" id="anaTxt"></div>
     <div class="ana-row" id="anaRow"><button data-ana="half">÷2</button><button data-ana="dbl">×2</button><button data-ana="prev">◀ „1“</button><button data-ana="next">„1“ ▶</button></div>
+    <button id="gridEditBtn">📍 Taisyti tinklelį: „1“ ir poslinkis</button>
     <div class="ana-row"><button data-ana="use" id="anaUse">Naudoti</button><button data-ana="redo" id="anaRedo">↻ Iš naujo</button></div>
     <button id="tempoDone" class="primary">Gerai</button>
   </div>
@@ -1465,7 +1477,7 @@ async function openPlayer(it, reload = true) {
   const same = current && current.id === it.id && !reload && (multi ? mix.dur > 0 && mix.sig === trackSig(it) : !!objUrl);
   const tok = ++openTok;
   cancelCount();
-  if (!same) { stopMetro(); multiSel = false; }
+  if (!same) { stopMetro(); multiSel = false; $('gridBar').classList.add('hidden'); }
   current = it;
   if (!same) { M.pause(); M = multi ? mix : video; }
   if (!multi && mix.sig) mix.unload();       // atlaisvinam atmintį, kai grojamas paprastas įrašas
@@ -2536,6 +2548,7 @@ function updateAnaUI() {
   else txt = (current.tracks || []).length ? 'Dar neišanalizuota.' : 'Pirma pridėk įrašą.';
   $('anaTxt').textContent = txt;
   $('anaRow').querySelectorAll('button').forEach(b => { b.disabled = !ok || busy; });
+  $('gridEditBtn').disabled = !ok || busy;
   const use = ok && Math.round(g.bpm) !== current.bpm;
   $('anaUse').classList.toggle('hidden', !use);
   if (use) $('anaUse').textContent = 'Naudoti ' + Math.round(g.bpm) + ' BPM';
@@ -2562,6 +2575,46 @@ document.querySelector('#tempoSheet .sheet').addEventListener('click', e => {
   $('bpmVal').textContent = current.bpm || 120;
   saveSoon(); updateSongbar(); updateAnaUI(); drawWave();
 });
+
+/* ================= Tinklelio taisymas ranka (v10.4) =================
+   „Čia 1“: visas analizės tinklelis pastumiamas tiek, kad artimiausias dūžis kristų tiksliai ant grojimo vietos,
+   ir tas dūžis tampa takto „1“. ◀ ▶ – visą tinklelį po 10 ms. Tinklelis toliau seka gabalo tempo svyravimus.
+   Sekcijų ribos, stovėjusios ant seno tinklelio dūžių, pasislenka kartu. */
+function gridShift(dt) {
+  const g = current.grid, old = g.beats, d = M.duration || Infinity, m = metroMeter();
+  const onGrid = x => { const v = nearestIn(old, x); return v !== null && Math.abs(v - x) < 0.03; };
+  const mv = new Map();                          // ta pati riba (a ir b) pasislenka vienodai
+  const shift = x => { if (x <= 0.001 || x >= d - 0.001 || !onGrid(x)) return x; if (!mv.has(x)) mv.set(x, clamp(x + dt, 0, d)); return mv.get(x); };
+  for (const L of current.loops) { L.a = shift(L.a); L.b = shift(L.b); }
+  let nb = old.map(v => Math.round((v + dt) * 1000) / 1000), drop = 0;
+  while (drop < nb.length && nb[drop] < 0) drop++;
+  if (drop) { nb = nb.slice(drop); g.down = (((g.down - drop) % m) + m) % m; }
+  g.beats = nb;
+  gridChanged();
+}
+function gridChanged() {
+  metroCancel(); cueStop();
+  sortSections(); saveSoon(); renderLoops(); syncUI(); drawWave();
+}
+function gridSetOne() {
+  if (!gridOK()) return;
+  const live = !M.paused, t = M.currentTime - (live ? 0.08 * (M.playbackRate || 1) : 0);
+  const bs = current.grid.beats, v = nearestIn(bs, t), dt = t - v;
+  gridShift(dt);
+  const nb = current.grid.beats, j = lowerBound(nb, t - 0.002), m = metroMeter();
+  current.grid.down = ((j % m) + m) % m;
+  gridChanged();
+  toast('„1“ ties ' + fmt(t) + (Math.abs(dt) >= 0.0005 ? ' (tinklelis pastumtas ' + (dt > 0 ? '+' : '−') + Math.round(Math.abs(dt) * 1000) + ' ms)' : ''));
+}
+function gridEdit(on) {
+  $('gridBar').classList.toggle('hidden', !on);
+  if (on) toast('Pastatyk grojimo vietą ant tikro pirmo dūžio ir spausk „Čia 1“. ◀ ▶ stumia visą tinklelį po 10 ms.');
+}
+$('gridEditBtn').onclick = () => { closeTempo(); gridEdit(true); };
+$('gridDone').onclick = () => gridEdit(false);
+$('gridOne').onclick = gridSetOne;
+$('gridEarly').onclick = () => { if (gridOK()) gridShift(-0.01); };
+$('gridLate').onclick = () => { if (gridOK()) gridShift(0.01); };
 
 /* ================= Sekcijų įspėjimai balsu =================
    Kaip backtrack'ų „cue“ takelis: takte prieš sekciją balsas į ritmą sako jos pavadinimą ir „3 · 2 · 1“,
@@ -2662,7 +2715,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.3';
+const APP_VERSION = 'v10.4';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
