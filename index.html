@@ -1776,12 +1776,7 @@ function togglePlay() {
     if (current.countIn) { startCountIn(); return; }
     const L = curLoop();
     if (loopOn() && (M.currentTime >= L.b - 0.05 || M.currentTime < L.a)) M.currentTime = L.a;
-    if (metro) {
-      // metronomas persistato pagal dainą: dūžiai skaičiuojami nuo sekcijos pradžios
-      const t0 = audioCtx().currentTime + 0.06, pos = M.currentTime;
-      if (M === mix) mix.play(t0); else M.play().catch(() => {});
-      metroSync(t0, pos);
-    } else M.play().catch(() => {});
+    M.play().catch(() => {});
     keepAwake(true);                         // jei pirmą kartą nepavyko, bandom per paspaudimą
   } else M.pause();
 }
@@ -1986,7 +1981,7 @@ function startCountIn() {
     const name = S && Math.abs(M.currentTime - S.a) < 0.3 ? cueWord(S.name) : null;
     if (beats >= m) cueWords(name, m).forEach((f, k) => { if (f) nodes.push(playCue(f, t0 + (beats - m + k) * iv, iv)); });
   }
-  if (metro) metroSync(t0 + beats * iv, M.currentTime);   // metronomas tyli per įskaitą ir tęsia nuo pirmo dainos dūžio
+  if (metro) startMetro(t0 + beats * iv);    // per įskaitą metronomas tyli (kad klikai nesidubliuotų), po jos tęsia nuo „1“
   if (M === mix) {
     // mikseris pradeda groti tiksliai po paskutinio dūžio (tuo pačiu garso laikrodžiu)
     mix.play(t0 + beats * iv);
@@ -1998,7 +1993,7 @@ function startCountIn() {
       video.play().catch(() => {}); syncUI();
     }, Math.max(0, (lead + beats * iv) * 1000 - 40)));
   }
-  counting = { nodes, timers };
+  counting = { nodes, timers, start: t0 + beats * iv };
   syncUI();
 }
 function cancelCount() {
@@ -2014,30 +2009,21 @@ function cancelCount() {
 
 /* ================= Metronomas =================
    Dūžiai planuojami Web Audio laikrodžiu ~0.12 s į priekį (tikslu, net jei ekranas stringa).
-   Grojant dainą dūžiai skaičiuojami nuo sekcijos pradžios, o užloopinta sekcija kiekvieną kartą
-   pradedama nuo pirmo (akcentuoto) dūžio, kad metronomas neišsiskirtų su įrašu. */
+   Nuo v8.2 metronomas nesusietas su įrašu (įrašų pradžios būna netvarkingos): paspaudus pradeda nuo „1“
+   ir tiksi savo ritmu, kol išjungi. Tempas – iš nustatymų, sulėtinus gabalą sulėtėja ir metronomas. */
 let metro = null;
 const metroIv = () => 60 / ((current && current.bpm || 120) * (M.playbackRate || 1));
 const metroMeter = () => { const b = current && current.countBeats || 4; return b === 8 ? 4 : b; };
 function toggleMetro() {
   if (metro) { stopMetro(); return; }
   const c = audioCtx();
-  // įjungus visada pradeda nuo takto „1“ (akcentuoto): sustabdžius – iškart, grojant – nuo kito dainos takto pradžios
-  if (!M.paused && !counting) { const t0 = c.currentTime + 0.06; metroSync(t0, M.currentTime + 0.06 * (M.playbackRate || 1), true); }
-  else startMetro();
-}
-// t0 – konteksto laikas, kai daina groja vietoje pos; artimiausias dūžis pagal sekcijos pradžios tinklelį
-// (fromOne – laukiam kito takto pirmo dūžio)
-function metroSync(t0, pos, fromOne) {
-  const spb = 60 / (current.bpm || 120), a = curLoop().a, r = M.playbackRate || 1, m = metroMeter();
-  let k = Math.ceil((pos - a) / spb - 0.03);
-  if (fromOne) k = Math.ceil(k / m) * m;
-  startMetro(t0 + (a + k * spb - pos) / r, ((k % m) + m) % m);
+  if (counting) startMetro(counting.start); // įjungus per įskaitą – pradės kartu su daina
+  else startMetro();                         // kitaip – iškart nuo „1“
 }
 function startMetro(at, n = 0) {
   stopMetro(true);
   const c = audioCtx();
-  metro = { next: Math.max(at || 0, c.currentTime + 0.06), n, wrap: -1, nodes: [], timers: [], int: 0, side: 1 };
+  metro = { next: Math.max(at || 0, c.currentTime + 0.06), n, nodes: [], timers: [], int: 0, side: 1 };
   metro.int = setInterval(metroTick, 25);
   metroTick();
   updateSongbar();
@@ -2056,20 +2042,8 @@ function metroTick() {
   if (!metro || !actx || !current) return;
   const now = actx.currentTime, horizon = now + 0.12;
   metro.nodes = metro.nodes.filter(x => x.t > now - 0.2);
-  // kada užloopinta sekcija grįš į pradžią (jei greitai)
-  let tw = Infinity;
-  if (!M.paused && !counting && loopOn()) {
-    const L = curLoop(), r = M.playbackRate || 1, pos = M.currentTime;
-    if (L.b > L.a && pos < L.b && (L.b - pos) / r < 1) tw = now + (L.b - pos) / r;
-    if (Math.abs(tw - metro.wrap) < 0.3) tw = Infinity;        // šitas grįžimas jau suplanuotas
-  }
-  for (;;) {
+  while (metro.next < horizon) {
     const iv = metroIv();
-    if (tw !== Infinity && metro.next > tw - Math.min(0.12, iv * 0.35)) {
-      // iki grįžimo dūžių nebeliko: kitas dūžis bus sekcijos pradžioje (akcentuotas)
-      if (tw >= now + 0.25) break;                             // dar anksti, suplanuosim vėliau
-      metro.next = Math.max(tw, now + 0.005); metro.n = 0; metro.wrap = tw; tw = Infinity;
-    } else if (metro.next >= horizon) break;
     const t = metro.next, acc = metro.n % metroMeter() === 0, x = click(t, acc);
     x.t = t; metro.nodes.push(x);
     const side = metro.side = -metro.side;
@@ -2166,7 +2140,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v8.1';
+const APP_VERSION = 'v8.2';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
