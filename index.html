@@ -143,6 +143,7 @@
   .times { display: flex; justify-content: space-between; align-items: center; color: var(--dim); font-size: 12px; margin: 0 14px; }
   .times button { font-size: 12px; padding: 5px 10px; border-radius: 14px; font-family: -apple-system, sans-serif; }
   .times button.on { background: var(--blue); color: #001428; font-weight: 600; }
+  .times .tbtns { display: flex; gap: 6px; }
 
   .ab { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 14px 0; }
   .abbox { background: var(--panel); border-radius: 12px; padding: 8px; }
@@ -168,7 +169,9 @@
 
   .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: flex-end; z-index: 20; }
   .sheet { background: var(--panel); width: 100%; padding: 14px 14px calc(var(--safe-b) + 14px); border-radius: 18px 18px 0 0;
-    display: flex; flex-direction: column; gap: 8px; }
+    display: flex; flex-direction: column; gap: 8px; max-height: 92vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .ana-row { display: flex; gap: 6px; } .ana-row button { flex: 1; font-size: 14px; padding: 10px 4px; }
+  .ana-row button:disabled { opacity: .35; }
   .sheet .sheet-t { text-align: center; color: var(--dim); font-size: 13px; padding-bottom: 4px; }
   .sheet button { padding: 15px; font-size: 16px; }
   .sheet button.danger { background: var(--panel2); }
@@ -332,7 +335,7 @@
       <div class="h" id="hA"><i>A</i></div>
       <div class="h" id="hB"><i>B</i></div>
     </div>
-    <div class="times mono"><span id="tCur">0:00.0</span><button id="zoomBtn">🔍 Priartinti</button><span id="tDur">0:00.0</span></div>
+    <div class="times mono"><span id="tCur">0:00.0</span><span class="tbtns"><button id="zoomBtn">🔍 Priartinti</button><button id="snapBtn" class="hidden">🧲 Taktai</button></span><span id="tDur">0:00.0</span></div>
 
     <div class="ab">
       <div class="abbox">
@@ -398,13 +401,183 @@
     <button id="tapBtn">Tap tempo: bakstelk į taktą</button>
     <div class="sheet-t">Taktas: kiek dūžių įskaitoje ir kas kiek akcentas</div>
     <div class="seg" id="beatsSeg"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="8">8</button></div>
-    <div class="hint">8 = įskaita per du taktus po 4. Sulėtinus gabalą, metronomas ir įskaita irgi sulėtėja.<br>Įjungus metronomą ir paspaudus ▶, klikai prasideda kartu su sekcija.</div>
+    <div class="hint">8 = įskaita per du taktus po 4. Sulėtinus gabalą, metronomas ir įskaita irgi sulėtėja.</div>
     <button id="metroToggle">▶ Įjungti metronomą</button>
+    <div class="sheet-t">Ritmas iš įrašo (dūžiai ir takto „1“)</div>
+    <div class="hint" id="anaTxt"></div>
+    <div class="ana-row" id="anaRow"><button data-ana="half">÷2</button><button data-ana="dbl">×2</button><button data-ana="prev">◀ „1“</button><button data-ana="next">„1“ ▶</button></div>
+    <div class="ana-row"><button data-ana="use" id="anaUse">Naudoti</button><button data-ana="redo" id="anaRedo">↻ Iš naujo</button></div>
     <button id="tempoDone" class="primary">Gerai</button>
   </div>
 </div>
 
 <div class="toast hidden" id="toast"></div>
+
+<!-- Ritmo analizė (Web Worker): tempas, dūžių tinklelis ir takto „1“. Veikia telefone be interneto. -->
+<script type="text/plain" id="anaCode">
+'use strict';
+/* DROOLP ritmo analizė (Web Worker): tempas, dūžiai ir takto pradžia.
+   1) Onset'ų kreivė: spektro srautas (spectral flux) log mastelyje, FFT 1024, žingsnis 256 (~11.6 ms prie 22 kHz).
+   2) Tempas: kreivės autokoreliacija su švelniu „~120 BPM“ prioritetu.
+   3) Dūžiai: dinaminis programavimas (Ellis 2007) – seka tikrus smūgius, net jei tempas plaukia.
+   4) Takto „1“: kurioje fazėje stipriausi žemi dažniai (kick) ir silpniausias snare. */
+self.onmessage = e => {
+  const { x, sr, meter } = e.data;
+  try { self.postMessage(Object.assign({ ok: true }, analyze(x, sr, meter || 4))); }
+  catch (err) { self.postMessage({ ok: false, err: String(err && err.message || err) }); }
+};
+function makeFFT(n) {
+  const cos = new Float64Array(n / 2), sin = new Float64Array(n / 2), rev = new Uint32Array(n);
+  for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos(2 * Math.PI * i / n); sin[i] = -Math.sin(2 * Math.PI * i / n); }
+  for (let i = 0, j = 0; i < n; i++) {
+    rev[i] = j; let bit = n >> 1; while (j & bit) { j ^= bit; bit >>= 1; } j |= bit;
+  }
+  return (re, im) => {
+    for (let i = 0; i < n; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const h = len >> 1, st = n / len;
+      for (let i = 0; i < n; i += len) for (let k = 0; k < h; k++) {
+        const a = i + k, b = a + h, wr = cos[k * st], wi = sin[k * st];
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  };
+}
+// Kreivė be lėto fono ir normalizuota (vidurkis vietoje atimamas, neigiamos reikšmės nukerpamos)
+function cleanEnv(env, W) {
+  const n = env.length, ps = new Float64Array(n + 1), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) ps[i + 1] = ps[i] + env[i];
+  let s2 = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - W), b = Math.min(n, i + W + 1);
+    out[i] = Math.max(0, env[i] - (ps[b] - ps[a]) / (b - a));
+    s2 += out[i] * out[i];
+  }
+  const sd = Math.sqrt(s2 / n) || 1;
+  for (let i = 0; i < n; i++) out[i] /= sd;
+  return out;
+}
+function smooth(v, sigma) {
+  const R = Math.max(1, Math.ceil(sigma * 3)), k = [];
+  let ks = 0; for (let i = -R; i <= R; i++) { const w = Math.exp(-0.5 * (i / sigma) ** 2); k.push(w); ks += w; }
+  const n = v.length, o = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = -R; j <= R; j++) { const q = i + j; if (q >= 0 && q < n) s += v[q] * k[j + R]; } o[i] = s / ks; }
+  return o;
+}
+function analyze(x, sr, meter) {
+  const N = 1024, H = 256, fr = sr / H;
+  let pk = 0; for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > pk) pk = a; }
+  if (!pk) throw new Error('tylu');
+  const nF = Math.floor((x.length - N) / H) + 1;
+  if (nF < fr * 6) throw new Error('per trumpas įrašas');
+  const fft = makeFFT(N), win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)) / pk;
+  const bin = f => Math.round(f / sr * N);
+  const K = Math.min(N / 2, bin(10000)), KL = Math.max(2, bin(160)), KS0 = bin(1500), KS1 = bin(5000), KH = bin(7000);
+  const KM0 = bin(200), KM1 = bin(2000), KMN = KM1 - KM0, mid = new Float32Array(nF * KMN);
+  const re = new Float64Array(N), im = new Float64Array(N);
+  let prev = new Float32Array(K), cur = new Float32Array(K);
+  const env = new Float32Array(nF), low = new Float32Array(nF), snr = new Float32Array(nF), hih = new Float32Array(nF);
+  for (let f = 0; f < nF; f++) {
+    const o = f * H;
+    for (let i = 0; i < N; i++) { re[i] = x[o + i] * win[i]; im[i] = 0; }
+    fft(re, im);
+    let s = 0, sl = 0, ss = 0, sh = 0;
+    for (let k = 1; k < K; k++) {
+      const m = Math.log(1 + 100 * Math.sqrt(re[k] * re[k] + im[k] * im[k]));
+      cur[k] = m;
+      if (k >= KM0 && k < KM1) mid[f * KMN + k - KM0] = m;
+      const d = m - prev[k];
+      if (d > 0) { s += d; if (k < KL) sl += d; else if (k >= KS0 && k < KS1) ss += d; else if (k >= KH) sh += d; }
+    }
+    if (f) { env[f] = s; low[f] = sl; snr[f] = ss; hih[f] = sh; }
+    const t = prev; prev = cur; cur = t;
+  }
+  const W = Math.round(fr * 0.25);
+  const on = cleanEnv(env, W), lo = cleanEnv(low, W), sn = cleanEnv(snr, W), hi = cleanEnv(hih, W);
+
+  // --- tempas ---
+  const lagMin = Math.floor(fr * 60 / 210), lagMax = Math.ceil(fr * 60 / 50);
+  const ac = new Float64Array(4 * lagMax + 3);
+  // išlyginta kreivė: kitaip periodas, nepataikantis į sveiką kadrų skaičių, atrodo per silpnas
+  const onS = smooth(on, 1.5);
+  for (let L = Math.max(1, lagMin - 1); L <= 4 * lagMax + 2; L++) {
+    let s = 0; for (let f = L; f < nF; f++) s += onS[f] * onS[f - L];
+    ac[L] = s / (nF - L);
+  }
+  let best = -Infinity, bL = lagMin;
+  for (let L = lagMin; L <= lagMax; L++) {
+    const bpm = 60 * fr / L, w = Math.exp(-0.5 * (Math.log2(bpm / 120) / 0.9) ** 2);
+    // dūžio lygį palaiko ir 2 bei 4 dūžių periodai (kitaip greiti gabalai atpažįstami perpus lėtesni)
+    const sc = (ac[L] + 0.5 * ac[2 * L] + 0.25 * ac[4 * L]) * w;
+    if (sc > best) { best = sc; bL = L; }
+  }
+  let P = bL;
+  { const a = ac[bL - 1], b = ac[bL], c = ac[bL + 1], den = a - 2 * b + c; if (den < 0) P = bL + 0.5 * (a - c) / den; }
+
+  // --- dūžiai (dinaminis programavimas) ---
+  const loc = smooth(on, Math.max(1, P / 32));
+  const tight = 100, dLo = Math.max(1, Math.round(P / 2)), dHi = Math.round(P * 2);
+  const pen = new Float64Array(dHi + 1);
+  for (let d = dLo; d <= dHi; d++) pen[d] = -tight * Math.log(d / P) ** 2;
+  const cs = new Float64Array(nF), bp = new Int32Array(nF).fill(-1);
+  for (let f = 0; f < nF; f++) {
+    let m = -Infinity, arg = -1;
+    for (let d = dLo; d <= dHi && f - d >= 0; d++) { const v = cs[f - d] + pen[d]; if (v > m) { m = v; arg = f - d; } }
+    cs[f] = loc[f] + (arg >= 0 ? m : 0); bp[f] = arg;
+  }
+  let end = nF - 1, mx = -Infinity;
+  for (let f = Math.max(0, nF - Math.round(2 * P)); f < nF; f++) if (cs[f] > mx) { mx = cs[f]; end = f; }
+  let fb = [];
+  for (let f = end; f >= 0; f = bp[f]) fb.push(f);
+  fb.reverse();
+  // nukerpam dūžius tyloje pradžioje ir gale
+  const strength = fb.map(f => loc[f]), med = strength.slice().sort((a, b) => a - b)[strength.length >> 1] || 0;
+  let i0 = 0, i1 = fb.length - 1;
+  while (i0 < i1 && strength[i0] < 0.2 * med) i0++;
+  while (i1 > i0 && strength[i1] < 0.2 * med) i1--;
+  fb = fb.slice(i0, i1 + 1);
+  if (fb.length < 4) throw new Error('nerasta ritmo');
+  // tikslesnė vieta: parabolė per kreivės viršūnę
+  const T0 = N / 2 / sr;          // kadro centras
+  const beats = fb.map(f => {
+    let g = f; for (let q = Math.max(1, f - 2); q <= Math.min(nF - 2, f + 2); q++) if (loc[q] > loc[g]) g = q;
+    let dlt = 0; const a = loc[g - 1] || 0, b = loc[g], c = loc[g + 1] || 0, den = a - 2 * b + c;
+    if (den < 0) dlt = clamp(0.5 * (a - c) / den, -0.5, 0.5);
+    return (g + dlt) * H / sr + T0 - OFFSET;
+  });
+  const diffs = []; for (let i = 1; i < beats.length; i++) diffs.push(beats[i] - beats[i - 1]);
+  diffs.sort((a, b) => a - b);
+  const bpm = 60 / diffs[diffs.length >> 1];
+
+  // --- takto „1“ ---
+  const at = (v, f) => Math.max(v[f] || 0, v[f - 1] || 0, v[f + 1] || 0);
+  // harmonijos pokytis: vidutinis 200–2000 Hz spektras per dūžį, lyginamas su ankstesniu (akordai keičiasi ties „1“)
+  const nov = new Float32Array(fb.length), prevAvg = new Float32Array(KMN), avg = new Float32Array(KMN);
+  for (let i = 0; i < fb.length; i++) {
+    const a = fb[i], b = i + 1 < fb.length ? fb[i + 1] : Math.min(nF, a + Math.round(P));
+    avg.fill(0);
+    for (let f = a; f < b; f++) for (let k = 0; k < KMN; k++) avg[k] += mid[f * KMN + k];
+    let s = 0; const n = Math.max(1, b - a);
+    for (let k = 0; k < KMN; k++) { avg[k] /= n; if (i) s += Math.max(0, avg[k] - prevAvg[k]); }
+    nov[i] = s; prevAvg.set(avg);
+  }
+  { let m = 0, c = 0; for (let i = 1; i < nov.length; i++) { m += nov[i]; c++; } m = m / (c || 1) || 1; for (let i = 0; i < nov.length; i++) nov[i] /= m; }
+  let down = 0, bs = -Infinity;
+  const scores = [];
+  for (let ph = 0; ph < meter; ph++) {
+    let sl = 0, ss = 0, sh = 0, sv = 0, n = 0;
+    for (let i = ph; i < fb.length; i += meter) { sl += at(lo, fb[i]); ss += at(sn, fb[i]); sh += at(hi, fb[i]); sv += nov[i]; n++; }
+    const sc = n ? (sl - 0.6 * ss + 0.5 * sh + 1.5 * sv) / n + (ph === 0 ? 0.1 : 0) : -Infinity;
+    scores.push(+sc.toFixed(3));
+    if (sc > bs) { bs = sc; down = ph; }
+  }
+  return { bpm, beats, down, period: 60 * fr / P, scores };
+}
+const OFFSET = -0.0035;   // patikrinta testu: riba ~3 ms prieš smūgį (kad loop'e smūgis neapkarpomas)
+function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+</script>
 
 <!-- Kelių takelių mikseris (AudioWorklet). Paleidžiamas atskirame garso sraute, todėl visi takeliai
      groja tiksliai kartu, loop'as persisuka be spragų, o sulėtinimas nekeičia tono (WSOLA). -->
@@ -1306,13 +1479,16 @@ async function openPlayer(it, reload = true) {
     if (tok !== openTok) return;
     if (!video.videoWidth && !audioMode) setAudioMode(true);   // pvz. .m4a be „audio/“ tipo
     mediaReady(it, video.duration);
+    let peaksDone = Promise.resolve();
     if (audioMode && !it.peaksHi) {
       $('waveMsg').textContent = 'Ruošiama garso banga…';
-      computePeaks(blob).then(p => {
+      peaksDone = computePeaks(blob).then(p => {
         if (tok !== openTok) return;
         it.peaksHi = p; delete it.peaks; saveSoon(); $('waveMsg').textContent = ''; drawWave();
       }).catch(() => { if (tok === openTok) $('waveMsg').textContent = 'Garso bangos parodyti nepavyko, bet groti galima.'; });
     }
+    // ritmo analizė – po bangos (kad telefone vienu metu nebūtų iškoduojami du failai)
+    if (songKind(it.kind)) peaksDone.then(() => { if (tok === openTok) analyzeSong(it); });
   }, { once: true });
 }
 // Įrašas paruoštas groti: sutvarkom loop'ų ribas pagal tikrą ilgį ir pastatom į pradžią
@@ -1351,6 +1527,7 @@ async function openMulti(it, tok) {
   }
   $('waveMsg').textContent = '';
   mediaReady(it, mix.duration);
+  if (tok === openTok) analyzeSong(it);
 }
 
 /* Mikseris: kiekvieną takelį galima įjungti / išjungti ir patildyti */
@@ -1507,6 +1684,18 @@ function drawWave() {
       g.fillRect(k * bw, mid - a, Math.max(1, bw - 0.8), a * 2);
     }
   }
+  // dūžių tinklelis virš bangos: takto „1“ – ryškesnė linija su žymeke viršuje, kiti dūžiai blankūs (matomi priartinus)
+  if (song && gridOK()) {
+    const bs = current.grid.beats, m = metroMeter(), dn = gridDown(), pxBeat = (60 / (current.grid.bpm || 120)) / span * w;
+    for (let i = 0; i < bs.length; i++) {
+      const t = bs[i]; if (t < vs || t > ve) continue;
+      const bar = i % m === dn, x = Math.round(xOf(t));
+      if (bar ? pxBeat * m < 3 : pxBeat < 7) continue;
+      g.fillStyle = bar ? 'rgba(255,255,255,.32)' : 'rgba(255,255,255,.13)';
+      g.fillRect(x, top, 1, h - top);
+      if (bar && pxBeat * m >= 10) { g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(x - 1, top, 3, 5); }
+    }
+  }
   // sekcijų ribos ir pavadinimai
   g.font = '600 11px -apple-system, sans-serif'; g.textBaseline = 'middle';
   ls.forEach((S, i) => {
@@ -1566,7 +1755,7 @@ function renumberSections() {
 }
 function addSection() {
   const d = M.duration; if (!d) return;
-  const t = M.currentTime;
+  const t = snapT(M.currentTime, !M.paused);
   sortSections();
   const i = sectionAt(t), S = current.loops[i];
   if (t - S.a < 0.3 || S.b - t < 0.3) { toast('Čia jau yra sekcijos riba'); return; }
@@ -1834,7 +2023,7 @@ function setAB(which, v) {
 }
 document.querySelector('.ab').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.set) { setAB(b.dataset.set, M.currentTime); return; }
+  if (b.dataset.set) { setAB(b.dataset.set, snapT(M.currentTime, !M.paused)); return; }
   const which = b.dataset.ab, L = curLoop();
   setAB(which, (which === 'A' ? L.a : L.b) + (+b.dataset.d));
   // pastūmus ribą, parodom tą kadrą
@@ -1861,7 +2050,7 @@ document.querySelector('.ab').addEventListener('click', e => {
     if (!drag) return;
     const t = toTime(e.clientX);
     if (drag === 'seek') { M.currentTime = t; syncUI(); }
-    else { setAB(drag, t); if (M.paused) M.currentTime = drag === 'A' ? curLoop().a : curLoop().b; }
+    else { setAB(drag, snapT(t)); if (M.paused) M.currentTime = drag === 'A' ? curLoop().a : curLoop().b; }
   }
   tl.addEventListener('pointermove', move);
   const end = () => { drag = null; viewLock = null; syncUI(); };
@@ -1874,11 +2063,12 @@ function updateSongbar() {
   if (!current) return;
   const song = isSong();
   $('songbar').classList.toggle('hidden', !song);
-  if (!song) return;
+  if (!song) { updateSnapBtn(); return; }
   $('waveZoomBtn').classList.toggle('hidden', !audioMode);
   $('waveZoomBtn').classList.toggle('on', waveZoom);
   $('countBtn').classList.toggle('on', !!current.countIn);
   $('cueBtn').classList.toggle('on', !!current.cues);
+  updateSnapBtn();
   if (current.cues) loadCues().catch(() => {});
   $('bpmLbl').textContent = current.bpm || 120;
   $('tempoBtn').classList.toggle('on', !!metro);
@@ -1916,10 +2106,11 @@ function openTempo() {
   taps = []; tempoOpened = performance.now();
   updateSongbar();
   $('tempoSheet').classList.remove('hidden');
+  updateAnaUI();
 }
 let tempoOpened = 0;
 function closeTempo() { $('tempoSheet').classList.add('hidden'); updateSongbar(); }
-function setBpm(v) { current.bpm = clamp(Math.round(v), 30, 300); $('bpmVal').textContent = current.bpm; saveSoon(); updateSongbar(); }
+function setBpm(v) { current.bpm = clamp(Math.round(v), 30, 300); current.bpmSet = true; $('bpmVal').textContent = current.bpm; saveSoon(); updateSongbar(); updateAnaUI(); }
 document.querySelector('.bpm-row').addEventListener('click', e => {
   const b = e.target.closest('button[data-bpm]'); if (b) setBpm((current.bpm || 120) + (+b.dataset.bpm));
 });
@@ -1968,7 +2159,7 @@ function startCountIn() {
   const L = curLoop();
   if (loopOn()) M.currentTime = L.a;
   const beats = current.countBeats || 4, rate = M.playbackRate || 1;
-  const iv = 60 / ((current.bpm || 120) * rate);        // sulėtinus, įskaita irgi lėtesnė
+  const iv = spbAt(M.currentTime) / rate;              // sulėtinus, įskaita irgi lėtesnė; su tinkleliu – tikras tempas toje vietoje
   const c = audioCtx(), lead = 0.15, t0 = c.currentTime + lead;
   const nodes = [], timers = [];
   for (let i = 0; i < beats; i++) {
@@ -2057,6 +2248,151 @@ function metroTick() {
   }
 }
 
+/* ================= Ritmo analizė: tempas, dūžių tinklelis, snap'as =================
+   Atidarius KV / PMR gabalą (vieną kartą, kol nepasikeičia failai), įrašas išanalizuojamas fone (anaCode Worker'yje):
+   randamas tempas, kiekvieno dūžio vieta ir takto „1“. Rezultatas saugomas gabale (grid).
+   Su keliais takeliais analizuojamas būgnų takelis (jei yra), kitaip visų suma.
+   Snap'as: „A/B = dabar“, „+ Sekcija čia“ ir rankenėlių tempimas prisitraukia prie artimiausio takto (arba dūžio). */
+let anaBusy = null, snapMode = localStorage.getItem('bl-snap') || 'bar';
+const gridSig = it => trackSig(it) + '|' + (it.tracks || []).map(t => t.size || 0).join(',');
+const gridOK = () => !!(current && current.grid && current.grid.beats && current.grid.beats.length > 4 && current.grid.sig === gridSig(current));
+const gridDown = () => { const m = metroMeter(); return ((current.grid.down % m) + m) % m; };
+function gridDowns() { const m = metroMeter(), dn = gridDown(); return current.grid.beats.filter((_, i) => i % m === dn); }
+function lowerBound(a, t) { let lo = 0, hi = a.length; while (lo < hi) { const md = (lo + hi) >> 1; if (a[md] < t) lo = md + 1; else hi = md; } return lo; }
+function nearestIn(a, t) {
+  const j = lowerBound(a, t); let best = null;
+  for (const q of [j - 1, j]) if (q >= 0 && q < a.length && (best === null || Math.abs(a[q] - t) < Math.abs(best - t))) best = a[q];
+  return best;
+}
+// Dūžio trukmė (s, dainos laiku) ties t: pagal tinklelį, jei jo tempas atitinka nustatytą BPM, kitaip pagal BPM
+function spbAt(t) {
+  const spb = 60 / (current.bpm || 120);
+  if (!gridOK() || Math.abs(current.grid.bpm / (current.bpm || 120) - 1) > 0.04) return spb;
+  const bs = current.grid.beats, j = clamp(lowerBound(bs, t), 2, bs.length - 3);
+  return (bs[j + 2] - bs[j - 2]) / 4;
+}
+// m dūžių prieš S: tinklelio dūžiai, jei S yra ant dūžio, kitaip skaičiuojant nuo S pagal tempą
+function beatsBefore(S, m) {
+  if (gridOK()) {
+    const bs = current.grid.beats, j = lowerBound(bs, S - 0.1);
+    if (j < bs.length && j >= m && Math.abs(bs[j] - S) < 0.1) return bs.slice(j - m, j);
+  }
+  const spb = spbAt(S), out = [];
+  for (let k = m; k >= 1; k--) out.push(S - k * spb);
+  return out;
+}
+function snapT(t, live) {
+  if (!isSong() || !gridOK() || snapMode === 'off') return t;
+  if (live) t -= 0.08 * (M.playbackRate || 1);          // „dabar“ dažniausiai paspaudžiama truputį pavėlavus
+  const bar = snapMode === 'bar', arr = bar ? gridDowns() : current.grid.beats;
+  const v = nearestIn(arr, t), lim = spbAt(t) * (bar ? metroMeter() : 1) * 0.6;
+  return v !== null && Math.abs(v - t) <= lim ? v : t;   // už tinklelio ribų (pvz. tyli pradžia) – be snap'o
+}
+function updateSnapBtn() {
+  const b = $('snapBtn'), show = isSong() && gridOK();
+  b.classList.toggle('hidden', !show);
+  b.classList.toggle('on', snapMode !== 'off');
+  b.textContent = { bar: '🧲 Taktai', beat: '🧲 Dūžiai', off: '🧲 Išj.' }[snapMode];
+}
+$('snapBtn').onclick = () => {
+  snapMode = { bar: 'beat', beat: 'off', off: 'bar' }[snapMode] || 'bar';
+  localStorage.setItem('bl-snap', snapMode); updateSnapBtn();
+  toast({ bar: 'Ribos prisitrauks prie taktų pradžių', beat: 'Ribos prisitrauks prie dūžių', off: 'Snap\'as išjungtas: ribos dedamos tiksliai ten, kur paspaudi' }[snapMode]);
+};
+// Garsas analizei: 22 kHz, mono. Su keliais takeliais – būgnai (net jei mikseryje išjungti), kitaip visų suma
+async function anaPCM(it) {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext, tracks = it.tracks || [];
+  const drums = tracks.filter(t => /b[uū]gn|drum|perc/i.test(t.name || ''));
+  const use = tracks.length > 1 && drums.length ? drums : tracks;
+  let sum = null;
+  for (const t of use) {
+    const blob = await getVideo(blobKey(it, t)); if (!blob) continue;
+    const ab = await blob.arrayBuffer();
+    let a = null, sr = 22050;
+    for (const rate of [22050, 44100]) {
+      try { const c = new OAC(1, 1, rate); a = await new Promise((res, rej) => { const p = c.decodeAudioData(ab.slice(0), res, rej); if (p && p.catch) p.catch(rej); }); sr = rate; break; }
+      catch {}
+    }
+    if (!a) continue;
+    const step = sr === 44100 ? 2 : 1, n = Math.floor(a.length / step);
+    if (!sum) sum = new Float32Array(n); else if (n > sum.length) { const s2 = new Float32Array(n); s2.set(sum); sum = s2; }
+    for (let c = 0; c < a.numberOfChannels; c++) {
+      const d = a.getChannelData(c);
+      if (step === 1) for (let i = 0; i < n; i++) sum[i] += d[i];
+      else for (let i = 0; i < n; i++) sum[i] += 0.5 * (d[2 * i] + d[2 * i + 1]);
+    }
+  }
+  if (!sum) throw new Error('nepavyko perskaityti failo');
+  return sum;
+}
+function runAnalysis(x, meter) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(new Blob([$('anaCode').textContent], { type: 'application/javascript' }));
+    const w = new Worker(url), done = () => { w.terminate(); URL.revokeObjectURL(url); };
+    w.onmessage = e => { done(); e.data.ok ? res(e.data) : rej(new Error(e.data.err)); };
+    w.onerror = e => { done(); rej(new Error(e.message || 'analizė nepavyko')); };
+    w.postMessage({ x, sr: 22050, meter }, [x.buffer]);
+  });
+}
+async function analyzeSong(it, force) {
+  if (!songKind(it.kind) || !(it.tracks || []).length || anaBusy) return;
+  const sig = gridSig(it);
+  if (!force && it.grid && it.grid.sig === sig) return;
+  anaBusy = it.id; updateAnaUI();
+  const save = () => { if (it === current) saveSoon(); else putItem(it).catch(() => {}); };
+  try {
+    const x = await anaPCM(it);
+    const b = it.countBeats || 4, r = await runAnalysis(x, b === 8 ? 4 : b);
+    it.grid = { sig, bpm: Math.round(r.bpm * 10) / 10, beats: r.beats.map(v => Math.round(v * 1000) / 1000), down: r.down };
+    const auto = !it.bpmSet && (!it.bpm || it.bpm === 120);   // BPM keičiam tik jei jo nesi nustatęs pats
+    if (auto) it.bpm = Math.round(r.bpm);
+    save();
+    if (it === current) toast('Atpažintas ritmas: ' + Math.round(r.bpm) + ' BPM' + (auto ? '' : ' (tavo nustatytas ' + it.bpm + ' paliktas)'));
+  } catch (e) {
+    it.grid = { sig, fail: String(e && e.message || 'klaida') }; save();
+    if (it === current && force) toast('Ritmo atpažinti nepavyko: ' + it.grid.fail);
+  } finally {
+    anaBusy = null;
+    if (it === current) { updateSongbar(); updateAnaUI(); drawWave(); }
+  }
+}
+function updateAnaUI() {
+  if (!current || $('tempoSheet').classList.contains('hidden')) return;
+  const g = current.grid, ok = gridOK(), busy = anaBusy === current.id;
+  let txt;
+  if (busy) txt = 'Analizuojama…';
+  else if (ok) txt = 'Atpažinta: ' + Math.round(g.bpm) + ' BPM. Takto „1“ bangoje pažymėtas ryškesniu brūkšniu (geriausiai matosi su „Tik sekcija“).';
+  else if (g && g.sig === gridSig(current) && g.fail) txt = 'Nepavyko atpažinti (' + g.fail + ').';
+  else txt = (current.tracks || []).length ? 'Dar neišanalizuota.' : 'Pirma pridėk įrašą.';
+  $('anaTxt').textContent = txt;
+  $('anaRow').querySelectorAll('button').forEach(b => { b.disabled = !ok || busy; });
+  const use = ok && Math.round(g.bpm) !== current.bpm;
+  $('anaUse').classList.toggle('hidden', !use);
+  if (use) $('anaUse').textContent = 'Naudoti ' + Math.round(g.bpm) + ' BPM';
+  $('anaRedo').disabled = busy || !(current.tracks || []).length;
+  $('anaRedo').textContent = g ? '↻ Iš naujo' : '🔍 Analizuoti';
+}
+document.querySelector('#tempoSheet .sheet').addEventListener('click', e => {
+  const b = e.target.closest('button[data-ana]'); if (!b || !current) return;
+  const op = b.dataset.ana, g = current.grid;
+  if (op === 'redo') { analyzeSong(current, true); return; }
+  if (!gridOK()) return;
+  const m = metroMeter(), follow = current.bpm === Math.round(g.bpm);   // jei BPM buvo iš analizės – keičiasi kartu
+  if (op === 'dbl') {
+    const nb = [];
+    g.beats.forEach((v, i) => { nb.push(v); if (i + 1 < g.beats.length) nb.push(Math.round((v + g.beats[i + 1]) / 2 * 1000) / 1000); });
+    g.beats = nb; g.down = (gridDown() * 2) % m; g.bpm = Math.round(g.bpm * 20) / 10;
+  } else if (op === 'half') {
+    const dn = gridDown();
+    g.beats = g.beats.filter((_, i) => ((i - dn) % 2 + 2) % 2 === 0); g.down = Math.floor(dn / 2) % m; g.bpm = Math.round(g.bpm * 5) / 10;
+  } else if (op === 'prev') g.down = (gridDown() + m - 1) % m;
+  else if (op === 'next') g.down = (gridDown() + 1) % m;
+  else if (op === 'use') { current.bpm = Math.round(g.bpm); current.bpmSet = true; }
+  if ((op === 'dbl' || op === 'half') && follow) current.bpm = clamp(Math.round(g.bpm), 30, 300);
+  $('bpmVal').textContent = current.bpm || 120;
+  saveSoon(); updateSongbar(); updateAnaUI(); drawWave();
+});
+
 /* ================= Sekcijų įspėjimai balsu =================
    Kaip backtrack'ų „cue“ takelis: takte prieš sekciją balsas į ritmą sako jos pavadinimą ir „3 · 2 · 1“,
    kito takto pirmu dūžiu sekcija prasideda. Grojant užloopintą sekciją, įspėjama prieš kiekvieną kartojimą.
@@ -2112,21 +2448,22 @@ function cueStop() {
 function cueTick() {
   if (!current || !current.cues || !cueBufs || !actx || M.paused || counting || !isSong()) return;
   const now = actx.currentTime, r = M.playbackRate || 1, pos = M.currentTime;
-  const iv = 60 / ((current.bpm || 120) * r), m = metroMeter();
-  let tS, name;
+  const m = metroMeter();
+  let S, name;
   if (loopOn()) {
     const L = curLoop(); if (!(L.b > L.a) || pos >= L.b) return;
-    tS = now + (L.b - pos) / r; name = L.name;          // užloopinta: įspėjam prieš grįžimą į pradžią
+    S = L.b; name = L.name;                              // užloopinta: įspėjam prieš grįžimą į pradžią
   } else {
     let nx = null;
     for (const L of current.loops) if (L.a > pos + 0.02 && (!nx || L.a < nx.a)) nx = L;
     if (!nx) return;
-    tS = now + (nx.a - pos) / r; name = nx.name;
+    S = nx.a; name = nx.name;
   }
-  if (tS - now > m * iv + 0.4) return;                 // dar toli
+  const bt = beatsBefore(S, m);                          // dūžiai (dainos laiku) takte prieš sekciją
+  if ((bt[0] - pos) / r > 0.4) return;                   // dar toli
   cueWords(cueWord(name), m).forEach((f, k) => {
     if (!f) return;
-    const t = tS - (m - k) * iv;
+    const t = now + (bt[k] - pos) / r, iv = ((k + 1 < m ? bt[k + 1] : S) - bt[k]) / r;
     if (t < now - 0.01 || t > now + 0.3) return;       // praėjo arba dar anksti
     const prev = cueSched.get(f + k);
     if (prev !== undefined && Math.abs(prev - t) < 0.4) return;   // jau suplanuotas
@@ -2140,7 +2477,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v8.2';
+const APP_VERSION = 'v9';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>

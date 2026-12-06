@@ -1,5 +1,5 @@
 // DROOLP: offline cache. Video failai saugomi IndexedDB, ne čia.
-const V = 'droolp-202612061747';
+const V = 'droolp-202612061803';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './kv-logo.png',
   './cues/intro.m4a', './cues/verse.m4a', './cues/pre-chorus.m4a', './cues/chorus.m4a', './cues/bridge.m4a', './cues/solo.m4a', './cues/break.m4a', './cues/outro.m4a', './cues/n3.m4a', './cues/n2.m4a', './cues/n1.m4a'];
 self.addEventListener('install', e => {
