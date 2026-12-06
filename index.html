@@ -164,8 +164,7 @@
   .extras { display: flex; gap: 8px; margin: 12px 14px 0; flex-wrap: wrap; }
   .extras button { flex: 1; font-size: 14px; padding: 12px 6px; white-space: nowrap; }
   .extras button.on { background: var(--blue); color: #001428; font-weight: 600; }
-  .done-btn { margin: 14px 14px 0; width: calc(100% - 28px); padding: 16px; font-size: 17px; background: var(--ok) !important; color: #00170b !important; font-weight: 700; }
-  .count { text-align: center; color: var(--dim); font-size: 13px; margin-top: 6px; }
+  .player-end { height: 24px; }
 
   .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: flex-end; z-index: 20; }
   .sheet { background: var(--panel); width: 100%; padding: 14px 14px calc(var(--safe-b) + 14px); border-radius: 18px 18px 0 0;
@@ -369,8 +368,7 @@
     </div>
   </div>
 
-  <button class="done-btn" id="doneBtn">✓ Pagrojau</button>
-  <div class="count" id="pCount"></div>
+  <div class="player-end"></div>
 </section>
 
 <!-- Loop'o / sekcijos veiksmai -->
@@ -681,13 +679,6 @@ function fmtShort(t) {
   t = Math.round(t || 0);
   return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
 }
-function ago(ts) {
-  if (!ts) return 'dar negrota';
-  const d = Math.floor((Date.now() - ts) / 86400000);
-  if (d <= 0) return 'grota šiandien';
-  if (d === 1) return 'grota vakar';
-  return 'grota prieš ' + d + ' d.';
-}
 function size(n) {
   if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
   const m = n / 1048576;
@@ -848,8 +839,6 @@ async function renderList() {
     const meta = [], song = songKind(i.kind);
     if (song && i.duration) meta.push(fmtShort(i.duration));
     if (useMix(i)) meta.push(plural(i.tracks.length, 'takelis', 'takeliai', 'takelių'));
-    meta.push(ago(i.lastPlayed));
-    if (i.plays) meta.push(i.plays + '×');
     if (song) { if (i.loops.length > 1) meta.push(plural(i.loops.length, 'sekcija', 'sekcijos', 'sekcijų')); }
     else if (i.loops.length > 1) meta.push(plural(i.loops.length, 'loop\'as', 'loop\'ai', 'loop\'ų'));
     let th = '';
@@ -866,7 +855,7 @@ async function renderList() {
       <div class="body">
         <div class="t">${esc(i.title) || '(be pavadinimo)'}</div>
         ${i.pattern ? `<div class="pat mono">${esc(i.pattern.split('\n')[0])}</div>` : ''}
-        <div class="meta">${meta.join(' · ')}</div>
+        ${meta.length ? `<div class="meta">${meta.join(' · ')}</div>` : ''}
         ${strip(i)}
       </div>
       ${sortMode ? mv : th}
@@ -1288,7 +1277,6 @@ async function openPlayer(it, reload = true) {
   $('lblB').textContent = song ? 'Sekcijos pabaiga' : 'Loop\'o pabaiga';
   video.classList.toggle('mirror', !!it.mirror);
   $('mirrorBtn').classList.toggle('on', !!it.mirror);
-  updateCount();
   updateSongbar();
   renderMixer();
   show('player');
@@ -1388,9 +1376,6 @@ $('mixer').addEventListener('input', e => {
   if (t.on === false && t.vol > 0) { t.on = true; r.classList.remove('off'); }   // pajudinus slankiklį takelis įsijungia
   mix.setGains(current.tracks); saveSoon();
 });
-function updateCount() {
-  $('pCount').textContent = current.plays ? 'Pagrota ' + current.plays + '× · ' + ago(current.lastPlayed) : '';
-}
 function applySpeed(v) {
   curLoop().speed = v;
   M.playbackRate = v; M.defaultPlaybackRate = v;
@@ -1883,11 +1868,6 @@ document.querySelector('.ab').addEventListener('click', e => {
   tl.addEventListener('pointerup', end); tl.addEventListener('pointercancel', end);
 })();
 
-$('doneBtn').onclick = async () => {
-  dropSave(current.id);
-  current.plays = (current.plays || 0) + 1; current.lastPlayed = Date.now();
-  await putItem(current); updateCount(); toast('Užskaityta: ' + current.plays + '×');
-};
 
 /* ================= KV: „Tik sekcija“, įskaita ir tempas ================= */
 function updateSongbar() {
@@ -2084,7 +2064,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v7.6';
+const APP_VERSION = 'v7.7';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
