@@ -1785,18 +1785,52 @@ function renumberSections() {
 }
 function addSection() {
   const d = M.duration; if (!d) return;
-  const t = snapT(M.currentTime, !M.paused);
   sortSections();
-  const i = sectionAt(t), S = current.loops[i];
-  if (t - S.a < 0.3 || S.b - t < 0.3) { toast('Čia jau yra sekcijos riba'); return; }
-  clearRange();
-  const nu = newLoop('Sekcija 0', t, S.b, S.speed || 1);
-  S.b = t;
-  current.loops.splice(i + 1, 0, nu);
-  current.cur = i + 1;
-  renumberSections();
-  saveSoon(); renderLoops(); syncUI();
-  toast('Nauja sekcija nuo ' + fmt(t) + '. Paspausk ją, kad pavadintum.');
+  const ls = current.loops, raw = M.currentTime, EDGE = 0.3, GAP = 0.5;
+  const ok = (x, S) => x - S.a >= EDGE && S.b - x >= EDGE;
+  // Tarpai be sekcijos (pvz. paskutinės sekcijos pabaiga patraukta anksčiau už dainos galą)
+  const gaps = []; let p = 0;
+  for (const L of ls) { if (L.a - p >= GAP) gaps.push([p, L.a]); p = Math.max(p, L.b); }
+  if (d - p >= GAP) gaps.push([p, d]);
+  const fillGap = g => {
+    clearRange();
+    const near = ls.find(L => Math.abs(L.b - g[0]) < 0.02) || ls.find(L => Math.abs(L.a - g[1]) < 0.02);
+    const nu = newLoop('Sekcija 0', g[0], g[1], (near && near.speed) || 1);
+    ls.push(nu); ls.sort((x, y) => x.a - y.a); current.cur = ls.indexOf(nu);
+    renumberSections();
+    saveSoon(); renderLoops(); syncUI();
+    toast('Nauja sekcija ' + fmt(g[0]) + '–' + fmt(g[1]) + '. Pastumk jos pabaigą, kiek reikia.');
+  };
+  // 1) grojimo vieta tarpe ar ant jo krašto – nauja sekcija užpildo visą tarpą
+  const g0 = gaps.find(g => raw > g[0] - EDGE && raw < g[1] + EDGE);
+  if (g0) return fillGap(g0);
+  // užloopinus grojimo vieta į tarpą po sekcijos nepatenka – tada „+“ užpildo tarpą po jos (pvz. po sutrumpinto solo iki galo)
+  const gAfter = gaps.find(g => Math.abs(g[0] - ls[endIdx()].b) < 0.02);
+  if (gAfter && loopOn()) return fillGap(gAfter);
+  // 2) sekcijos viduje – dalinam per pusę grojimo vietoje (stovint ant ribos snap'as netaikomas)
+  const i = sectionAt(raw), S = ls[i];
+  if (ok(raw, S)) {
+    let t = snapT(raw, !M.paused);
+    if (!ok(t, S)) {
+      // snap'as nutempė ant ribos ar į kitą sekciją: artimiausias kitas taktas (dūžis) šioje sekcijoje, kitaip – tiksliai paspausta vieta
+      const arr = gridOK() && snapMode !== 'off' ? (snapMode === 'bar' ? gridDowns() : current.grid.beats) : [];
+      let best = raw, bd = Infinity;
+      for (const v of arr) if (ok(v, S) && Math.abs(v - raw) < bd) { bd = Math.abs(v - raw); best = v; }
+      t = bd <= spbAt(raw) * metroMeter() ? best : raw;
+    }
+    clearRange();
+    const nu = newLoop('Sekcija 0', t, S.b, S.speed || 1);
+    S.b = t;
+    ls.splice(i + 1, 0, nu);
+    current.cur = i + 1;
+    renumberSections();
+    saveSoon(); renderLoops(); syncUI();
+    toast('Nauja sekcija nuo ' + fmt(t) + '. Paspausk ją, kad pavadintum.');
+    return;
+  }
+  // 3) ant ribos: jei po pasirinktos sekcijos yra tarpas – užpildom jį
+  if (gAfter) return fillGap(gAfter);
+  toast('Čia jau yra sekcijos riba. Pastumk grojimo vietą ten, kur turi prasidėti nauja sekcija.');
 }
 function deleteSection() {
   const ls = current.loops, i = current.cur, S = ls[i];
@@ -2533,7 +2567,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v9.2';
+const APP_VERSION = 'v9.3';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
