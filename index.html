@@ -121,6 +121,12 @@
   .wzoom button:disabled { opacity: .35; }
   .wzoom span { font-size: 11px; color: #fff; background: rgba(20,20,22,.72); padding: 3px 6px; border-radius: 8px; font-variant-numeric: tabular-nums; }
   .wzoom span:empty { display: none; }
+  /* v10.8: taktų linijų rodymas (įjungti / išjungti) */
+  .wgrid { position: absolute; right: 6px; top: 24px; width: 36px; height: 32px; padding: 0; border-radius: 10px; display: grid; place-items: center;
+    background: rgba(20,20,22,.72); color: #fff; border: 1px solid rgba(255,255,255,.18); }
+  .wgrid svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none; }
+  .wgrid.off { color: rgba(255,255,255,.35); }
+  .wgrid.off svg .x { display: inline; } .wgrid svg .x { display: none; }
   .wave .wave-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 14px; pointer-events: none; text-align: center; padding: 0 20px; }
   .novideo { color: var(--dim); padding: 40px 20px; text-align: center; }
   .pane { padding: 0 14px; }
@@ -326,6 +332,7 @@
       <canvas id="wave"></canvas>
       <div class="wave-head" id="waveHead"></div>
       <div class="wave-msg" id="waveMsg"></div>
+      <button class="wgrid hidden" id="wgrid" aria-label="Taktų linijos: rodyti / slėpti"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16M12 4v16M18 4v16"/><path class="x" d="M3 21 21 3"/></svg></button>
       <div class="wzoom" id="wzoom"><button data-z="-1" aria-label="Atitolinti bangą">−</button><span id="wzLbl"></span><button data-z="1" aria-label="Priartinti bangą">＋</button></div>
     </div>
     <div class="bigplay" id="bigplay"><span>▶</span></div>
@@ -1701,6 +1708,13 @@ function updateZoomUI() {
   box.querySelector('[data-z="1"]').disabled = zoomLvl === ZOOM_SPANS.length - 1;
   $('wzLbl').textContent = zoomLvl ? ZOOM_SPANS[zoomLvl] + ' s' : '';
 }
+let gridLines = localStorage.getItem('bl-gridlines') !== '0';
+$('wgrid').addEventListener('pointerdown', e => e.stopPropagation());
+$('wgrid').addEventListener('pointerup', e => e.stopPropagation());
+$('wgrid').onclick = () => {
+  gridLines = !gridLines; localStorage.setItem('bl-gridlines', gridLines ? '1' : '0'); drawWave();
+  toast(gridLines ? 'Taktų linijos rodomos' : 'Taktų linijos paslėptos (taisant tinklelį vis tiek matysis)');
+};
 $('wzoom').addEventListener('pointerdown', e => e.stopPropagation());
 $('wzoom').addEventListener('pointerup', e => e.stopPropagation());
 $('wzoom').addEventListener('click', e => { const b = e.target.closest('button[data-z]'); if (b) setZoom(+b.dataset.z); });
@@ -1777,9 +1791,13 @@ function drawWave() {
     }
   }
   // dūžių tinklelis virš bangos: takto „1“ – ryškesnė linija su žymeke viršuje, kiti dūžiai blankūs (matomi priartinus)
+  $('wgrid').classList.toggle('hidden', !(song && gridOK()));
+  $('wgrid').classList.toggle('off', !gridLines);
   if (song && gridOK()) {
     const V = gridView(1), bs = V.beats, m = metroMeter(), pxBeat = (60 / (current.grid.bpm || 120)) / span * w;
-    for (let i = 0; i < bs.length; i++) {
+    // linijas galima paslėpti (🔲 kampe); taisant tinklelį jos rodomos visada
+    const showLines = gridLines || !$('gridBar').classList.contains('hidden');
+    for (let i = 0; i < (showLines ? bs.length : 0); i++) {
       const t = bs[i]; if (t < vs || t > ve) continue;
       const bar = V.down[i], x = Math.round(xOf(t));
       if (bar ? pxBeat * m < 3 : pxBeat < 7) continue;
@@ -2744,7 +2762,7 @@ function gridNudge(dt) {
   gridChanged();
 }
 function gridEdit(on) {
-  $('gridBar').classList.toggle('hidden', !on);
+  $('gridBar').classList.toggle('hidden', !on); drawWave();
   if (on) toast('Pastatyk grojimo vietą ant takto pradžios ir spausk „📍 Pridėti tašką“. Kitas taškas (pvz. po bridžo) taiso tik nuo savęs į priekį. ◀ ▶ – po 10 ms.');
 }
 $('gridEditBtn').onclick = () => { closeTempo(); gridEdit(true); };
@@ -2856,7 +2874,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.7';
+const APP_VERSION = 'v10.8';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
