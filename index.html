@@ -180,6 +180,11 @@
   /* v9.4: pločiai pagal turinį, kad su „⇔ Kelios“ tilptų ir 375 px ekrane */
   .songbar button { flex: 1 1 auto; font-size: 12px; padding: 9px 3px; white-space: nowrap; }
   .songbar button.on { background: var(--blue); color: #001428; font-weight: 600; }
+  /* v10.1: kiekvienas įjungtas mygtukas sava spalva – iš karto matosi, kas įjungta */
+  .songbar #multiBtn.on { background: var(--accent); color: #1a1000; }      /* kelios sekcijos – loop'o spalva (kaip ▶ / Loop) */
+  .songbar #cueBtn.on { background: #b48cff; color: #1a0b33; }              /* balsas */
+  .songbar #countBtn.on { background: var(--ok); color: #00210f; }          /* įskaita */
+  .songbar #tempoBtn.on { background: var(--warn); color: #fff; }           /* metronomas */
   /* Įskaitos mygtukas: skaičiukai 1 2 3 4 didėja (kaip Logic) */
   .songbar #countBtn { flex: 0 0 54px; padding: 4px 0; }
   .songbar #cueBtn { flex: 0 0 40px; padding: 0; display: grid; place-items: center; }
@@ -2651,7 +2656,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10';
+const APP_VERSION = 'v10.1';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
