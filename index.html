@@ -2022,13 +2022,16 @@ const metroMeter = () => { const b = current && current.countBeats || 4; return 
 function toggleMetro() {
   if (metro) { stopMetro(); return; }
   const c = audioCtx();
-  if (!M.paused && !counting) { const t0 = c.currentTime + 0.06; metroSync(t0, M.currentTime + 0.06 * (M.playbackRate || 1)); }
+  // įjungus visada pradeda nuo takto „1“ (akcentuoto): sustabdžius – iškart, grojant – nuo kito dainos takto pradžios
+  if (!M.paused && !counting) { const t0 = c.currentTime + 0.06; metroSync(t0, M.currentTime + 0.06 * (M.playbackRate || 1), true); }
   else startMetro();
 }
 // t0 – konteksto laikas, kai daina groja vietoje pos; artimiausias dūžis pagal sekcijos pradžios tinklelį
-function metroSync(t0, pos) {
+// (fromOne – laukiam kito takto pirmo dūžio)
+function metroSync(t0, pos, fromOne) {
   const spb = 60 / (current.bpm || 120), a = curLoop().a, r = M.playbackRate || 1, m = metroMeter();
-  const k = Math.ceil((pos - a) / spb - 0.03);
+  let k = Math.ceil((pos - a) / spb - 0.03);
+  if (fromOne) k = Math.ceil(k / m) * m;
   startMetro(t0 + (a + k * spb - pos) / r, ((k % m) + m) % m);
 }
 function startMetro(at, n = 0) {
@@ -2163,7 +2166,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v8';
+const APP_VERSION = 'v8.1';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
