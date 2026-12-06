@@ -42,7 +42,6 @@
   .tabs { display: flex; gap: 6px; background: var(--panel); padding: 4px; border-radius: 12px; margin-bottom: 14px; }
   .tabs button { flex: 1; background: transparent; padding: 9px 4px; font-size: 15px; color: var(--dim); }
   .tabs button.on { background: var(--panel2); color: var(--text); font-weight: 600; }
-  .tabs .n { font-size: 12px; opacity: .7; margin-left: 4px; }
   /* KV tab'e – Kosminio Vandens kaukolė su bangomis; spalva kaip užrašų (pasirinkus balta, kitaip pilka) */
   .tabs button[data-f="song"] { display: flex; align-items: center; justify-content: center; padding-top: 6px; padding-bottom: 6px; }
   .kv-logo { display: block; width: 72px; height: 26px; background: currentColor;
@@ -177,6 +176,7 @@
   .songbar button.on { background: var(--blue); color: #001428; font-weight: 600; }
   /* Įskaitos mygtukas: skaičiukai 1 2 3 4 didėja (kaip Logic) */
   .songbar #countBtn { flex: 0 0 66px; padding: 4px 0; }
+  .songbar #tempoBtn { -webkit-user-select: none; user-select: none; }
   .ci { display: inline-flex; align-items: baseline; gap: 1px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .ci i { font-style: normal; }
   .ci i:nth-child(1) { font-size: 10px; } .ci i:nth-child(2) { font-size: 12px; }
@@ -184,6 +184,11 @@
   .count-big { position: absolute; inset: 0; display: grid; place-items: center; font-size: 110px; font-weight: 800; color: #fff;
     background: rgba(0,0,0,.5); pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
   .count-big.first { color: var(--accent); }
+  /* Metronomo mygtukas: bakstelėjus groja / sustoja, palaikius – nustatymai. Švytuoklė supasi į taktą. */
+  #tempoBtn { display: flex; align-items: center; justify-content: center; gap: 6px; -webkit-touch-callout: none; }
+  #tempoBtn span { font-variant-numeric: tabular-nums; }
+  .metro { width: 22px; height: 22px; margin: -3px 0; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; flex: none; }
+  .metro .arm { transform-box: view-box; transform-origin: 12px 18px; transform: rotate(22deg); }
   .bpm-row { display: flex; gap: 6px; align-items: center; }
   .bpm-row button { flex: 1; padding: 14px 0; }
   .bpm-row .bpm { flex: 1.4; text-align: center; font-size: 34px; font-weight: 700; }
@@ -227,9 +232,9 @@
     <button class="icon-btn primary" id="addBtn" aria-label="Naujas">＋</button>
   </header>
   <div class="tabs" id="tabs">
-    <button data-f="lesson">BYTAI<span class="n"></span></button>
-    <button data-f="song" aria-label="KV"><span class="kv-logo"></span><span class="n"></span></button>
-    <button data-f="pmr">PMR<span class="n"></span></button>
+    <button data-f="lesson">BYTAI</button>
+    <button data-f="song" aria-label="KV"><span class="kv-logo"></span></button>
+    <button data-f="pmr">PMR</button>
   </div>
   <div class="list" id="items"></div>
   <div class="foot">
@@ -301,7 +306,10 @@
     <div class="songbar hidden" id="songbar">
       <button id="waveZoomBtn">🔍 Tik sekcija</button>
       <button id="countBtn" aria-label="Įskaita"><span class="ci"><i>1</i><i>2</i><i>3</i><i>4</i></span></button>
-      <button id="tempoBtn">♩ 120 · 4</button>
+      <button id="tempoBtn" aria-label="Metronomas (palaikius – tempas ir nustatymai)"><svg class="metro" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 2.8h6l4.2 18.4H4.8z"/><path d="M6.2 15.2h11.6"/>
+        <g class="arm" id="metroArm"><path d="M12 18V4.5"/><rect x="10.3" y="7.4" width="3.4" height="2.6" rx=".6"/></g>
+      </svg><span id="bpmLbl">120</span></button>
     </div>
     <div class="timeline" id="timeline">
       <div class="track"></div>
@@ -365,19 +373,20 @@
   </div>
 </div>
 
-<!-- Įskaitos tempas -->
+<!-- Tempas: metronomas ir įskaita -->
 <div class="sheet-bg hidden" id="tempoSheet">
   <div class="sheet">
-    <div class="sheet-t">Įskaitos tempas (BPM)</div>
+    <div class="sheet-t">Tempas (BPM): metronomui ir įskaitai</div>
     <div class="bpm-row">
       <button data-bpm="-5">−5</button><button data-bpm="-1">−1</button>
       <div class="bpm mono" id="bpmVal">120</div>
       <button data-bpm="1">+1</button><button data-bpm="5">+5</button>
     </div>
     <button id="tapBtn">Tap tempo: bakstelk į taktą</button>
-    <div class="sheet-t">Kiek dūžių prieš pradedant</div>
+    <div class="sheet-t">Taktas: kiek dūžių įskaitoje ir kas kiek akcentas</div>
     <div class="seg" id="beatsSeg"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="8">8</button></div>
-    <div class="hint">Sulėtinus gabalą, įskaita irgi sulėtėja.</div>
+    <div class="hint">8 = įskaita per du taktus po 4. Sulėtinus gabalą, metronomas ir įskaita irgi sulėtėja.<br>Įjungus metronomą ir paspaudus ▶, klikai prasideda kartu su sekcija.</div>
+    <button id="metroToggle">▶ Įjungti metronomą</button>
     <button id="tempoDone" class="primary">Gerai</button>
   </div>
 </div>
@@ -753,7 +762,7 @@ async function keepAwake(on) {
   } catch {} finally { wakeBusy = false; }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') flushSave();
+  if (document.visibilityState === 'hidden') { flushSave(); stopMetro(); }
   else {
     if (!$('player').classList.contains('hidden')) keepAwake(true);
     // grįžus į app'są: jei iPhone fone sustabdė garsą, rodom pauzę (kitas paspaudimas vėl paleis)
@@ -807,12 +816,7 @@ async function renderList() {
   items = fresh;
   for (const it of items) if (migrated.has(it)) { migrated.delete(it); await putItem(it); }   // perkėlimas įrašomas vieną kartą
   await ensureOrder();
-  const counts = { lesson: 0, song: 0, pmr: 0 };
-  items.forEach(i => counts[i.kind]++);
-  document.querySelectorAll('#tabs button').forEach(b => {
-    b.classList.toggle('on', b.dataset.f === tab);
-    b.querySelector('.n').textContent = counts[b.dataset.f] || '';
-  });
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.f === tab));
   const files = items.filter(i => i.hasVideo);
   const total = files.reduce((s, i) => s + (i.videoSize || 0), 0);
   $('usage').textContent = files.length ? 'Failai telefone: ' + files.length + ' vnt., ' + size(total) : '';
@@ -1257,6 +1261,7 @@ async function openPlayer(it, reload = true) {
   const same = current && current.id === it.id && !reload && (multi ? mix.dur > 0 && mix.sig === trackSig(it) : !!objUrl);
   const tok = ++openTok;
   cancelCount();
+  if (!same) stopMetro();
   current = it;
   if (!same) { M.pause(); M = multi ? mix : video; }
   if (!multi && mix.sig) mix.unload();       // atlaisvinam atmintį, kai grojamas paprastas įrašas
@@ -1770,7 +1775,12 @@ function togglePlay() {
     if (current.countIn) { startCountIn(); return; }
     const L = curLoop();
     if (loopOn() && (M.currentTime >= L.b - 0.05 || M.currentTime < L.a)) M.currentTime = L.a;
-    M.play().catch(() => {});
+    if (metro) {
+      // metronomas persistato pagal dainą: dūžiai skaičiuojami nuo sekcijos pradžios
+      const t0 = audioCtx().currentTime + 0.06, pos = M.currentTime;
+      if (M === mix) mix.play(t0); else M.play().catch(() => {});
+      metroSync(t0, pos);
+    } else M.play().catch(() => {});
     keepAwake(true);                         // jei pirmą kartą nepavyko, bandom per paspaudimą
   } else M.pause();
 }
@@ -1792,8 +1802,8 @@ $('coverBtn').onclick = () => {
   if (t) { current.thumb = t; saveSoon(); toast('Viršelis: šis kadras'); } else toast('Palauk, kol video užsikraus');
 };
 $('linkBtn').onclick = () => { if (current.link) window.open(current.link, '_blank'); };
-$('pBack').onclick = async () => { cancelCount(); M.pause(); await flushSave(); show('list'); renderList(); };
-$('pEdit').onclick = async () => { cancelCount(); M.pause(); await flushSave(); openEdit(current, 'player'); };
+$('pBack').onclick = async () => { cancelCount(); stopMetro(); M.pause(); await flushSave(); show('list'); renderList(); };
+$('pEdit').onclick = async () => { cancelCount(); stopMetro(); M.pause(); await flushSave(); openEdit(current, 'player'); };
 $('pAddVideo').onclick = () => openEdit(current, 'player');
 
 /* A arba B nustatymas.
@@ -1877,7 +1887,10 @@ function updateSongbar() {
   $('waveZoomBtn').classList.toggle('hidden', !audioMode);
   $('waveZoomBtn').classList.toggle('on', waveZoom);
   $('countBtn').classList.toggle('on', !!current.countIn);
-  $('tempoBtn').textContent = '♩ ' + (current.bpm || 120) + ' · ' + (current.countBeats || 4);
+  $('bpmLbl').textContent = current.bpm || 120;
+  $('tempoBtn').classList.toggle('on', !!metro);
+  $('metroToggle').textContent = metro ? '■ Išjungti metronomą' : '▶ Įjungti metronomą';
+  $('metroToggle').classList.toggle('on', !!metro);
 }
 $('waveZoomBtn').onclick = () => {
   waveZoom = !waveZoom; localStorage.setItem('bl-wavezoom', waveZoom ? '1' : '0');
@@ -1889,16 +1902,37 @@ $('countBtn').onclick = () => {
   if (current.countIn && !current.bpm) openTempo();   // pirmą kartą paklausiam tempo
   else toast(current.countIn ? 'Įskaita įjungta: ' + (current.countBeats || 4) + ' dūžiai prieš grojant' : 'Įskaita išjungta');
 };
-$('tempoBtn').onclick = () => openTempo();
+/* Tempo mygtukas: bakstelėjus metronomas įsijungia / išsijungia, palaikius (~0.45 s) atsidaro tempas ir nustatymai */
+(() => {
+  const b = $('tempoBtn'); let lpT = 0, held = false;
+  b.addEventListener('pointerdown', () => {
+    held = false; clearTimeout(lpT);
+    lpT = setTimeout(() => { held = true; try { navigator.vibrate && navigator.vibrate(12); } catch {} openTempo(); }, 450);
+  });
+  const stop = () => clearTimeout(lpT);
+  b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('pointerleave', stop);
+  b.addEventListener('touchend', e => { if (held) e.preventDefault(); });   // po palaikymo paspaudimo nebėra
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  b.addEventListener('click', () => {
+    if (held) { held = false; return; }
+    toggleMetro();
+    if (metro && !localStorage.getItem('bl-metro-hint')) {
+      localStorage.setItem('bl-metro-hint', '1');
+      toast('Metronomas: ' + (current.bpm || 120) + ' BPM. Palaikyk mygtuką – tempas ir nustatymai');
+    }
+  });
+})();
 
 let taps = [];
 function openTempo() {
   if (!current.bpm) { current.bpm = 120; saveSoon(); }
   $('bpmVal').textContent = current.bpm;
   seg('beatsSeg', current.countBeats || 4);
-  taps = [];
+  taps = []; tempoOpened = performance.now();
+  updateSongbar();
   $('tempoSheet').classList.remove('hidden');
 }
+let tempoOpened = 0;
 function closeTempo() { $('tempoSheet').classList.add('hidden'); updateSongbar(); }
 function setBpm(v) { current.bpm = clamp(Math.round(v), 30, 300); $('bpmVal').textContent = current.bpm; saveSoon(); updateSongbar(); }
 document.querySelector('.bpm-row').addEventListener('click', e => {
@@ -1919,7 +1953,9 @@ $('tapBtn').addEventListener('pointerdown', e => {
   if (taps.length >= 2) setBpm(60000 * (taps.length - 1) / (taps[taps.length - 1] - taps[0]));
 });
 $('tempoDone').onclick = closeTempo;
-$('tempoSheet').addEventListener('click', e => { if (e.target === $('tempoSheet')) closeTempo(); });
+$('metroToggle').onclick = () => toggleMetro();
+// fono bakstelėjimas uždaro, bet ne iškart po palaikymo (pirštas dar ant ekrano)
+$('tempoSheet').addEventListener('click', e => { if (e.target === $('tempoSheet') && performance.now() - tempoOpened > 600) closeTempo(); });
 
 /* Įskaitos garsas per Web Audio (tiksliai pagal laiką) */
 let actx = null, counting = null;
@@ -1954,6 +1990,7 @@ function startCountIn() {
     nodes.push(click(t0 + i * iv, i === 0));
     timers.push(setTimeout(() => showCount(i + 1, i === 0), (lead + i * iv) * 1000));
   }
+  if (metro) metroSync(t0 + beats * iv, M.currentTime);   // metronomas tyli per įskaitą ir tęsia nuo pirmo dainos dūžio
   if (M === mix) {
     // mikseris pradeda groti tiksliai po paskutinio dūžio (tuo pačiu garso laikrodžiu)
     mix.play(t0 + beats * iv);
@@ -1975,7 +2012,76 @@ function cancelCount() {
   counting.nodes.forEach(n => { try { n.o.stop(); } catch {} try { n.g.disconnect(); } catch {} });
   counting = null;
   $('countBig').classList.add('hidden');
+  if (metro) startMetro();                   // atšaukus įskaitą, metronomas toliau tiksi pats
   syncUI();
+}
+
+/* ================= Metronomas =================
+   Dūžiai planuojami Web Audio laikrodžiu ~0.12 s į priekį (tikslu, net jei ekranas stringa).
+   Grojant dainą dūžiai skaičiuojami nuo sekcijos pradžios, o užloopinta sekcija kiekvieną kartą
+   pradedama nuo pirmo (akcentuoto) dūžio, kad metronomas neišsiskirtų su įrašu. */
+let metro = null;
+const metroIv = () => 60 / ((current && current.bpm || 120) * (M.playbackRate || 1));
+const metroMeter = () => { const b = current && current.countBeats || 4; return b === 8 ? 4 : b; };
+function toggleMetro() {
+  if (metro) { stopMetro(); return; }
+  const c = audioCtx();
+  if (!M.paused && !counting) { const t0 = c.currentTime + 0.06; metroSync(t0, M.currentTime + 0.06 * (M.playbackRate || 1)); }
+  else startMetro();
+}
+// t0 – konteksto laikas, kai daina groja vietoje pos; artimiausias dūžis pagal sekcijos pradžios tinklelį
+function metroSync(t0, pos) {
+  const spb = 60 / (current.bpm || 120), a = curLoop().a, r = M.playbackRate || 1, m = metroMeter();
+  const k = Math.ceil((pos - a) / spb - 0.03);
+  startMetro(t0 + (a + k * spb - pos) / r, ((k % m) + m) % m);
+}
+function startMetro(at, n = 0) {
+  stopMetro(true);
+  const c = audioCtx();
+  metro = { next: Math.max(at || 0, c.currentTime + 0.06), n, wrap: -1, nodes: [], timers: [], int: 0, side: 1 };
+  metro.int = setInterval(metroTick, 25);
+  metroTick();
+  updateSongbar();
+}
+function stopMetro(quiet) {
+  if (!metro) return;
+  clearInterval(metro.int);
+  metro.timers.forEach(clearTimeout);
+  const now = actx ? actx.currentTime : 0;
+  metro.nodes.forEach(x => { if (x.t > now) { try { x.o.stop(); } catch {} try { x.g.disconnect(); } catch {} } });
+  metro = null;
+  const arm = $('metroArm'); arm.style.transition = ''; arm.style.transform = '';
+  if (!quiet) updateSongbar();
+}
+function metroTick() {
+  if (!metro || !actx || !current) return;
+  const now = actx.currentTime, horizon = now + 0.12;
+  metro.nodes = metro.nodes.filter(x => x.t > now - 0.2);
+  // kada užloopinta sekcija grįš į pradžią (jei greitai)
+  let tw = Infinity;
+  if (!M.paused && !counting && loopOn()) {
+    const L = curLoop(), r = M.playbackRate || 1, pos = M.currentTime;
+    if (L.b > L.a && pos < L.b && (L.b - pos) / r < 1) tw = now + (L.b - pos) / r;
+    if (Math.abs(tw - metro.wrap) < 0.3) tw = Infinity;        // šitas grįžimas jau suplanuotas
+  }
+  for (;;) {
+    const iv = metroIv();
+    if (tw !== Infinity && metro.next > tw - Math.min(0.12, iv * 0.35)) {
+      // iki grįžimo dūžių nebeliko: kitas dūžis bus sekcijos pradžioje (akcentuotas)
+      if (tw >= now + 0.25) break;                             // dar anksti, suplanuosim vėliau
+      metro.next = Math.max(tw, now + 0.005); metro.n = 0; metro.wrap = tw; tw = Infinity;
+    } else if (metro.next >= horizon) break;
+    const t = metro.next, acc = metro.n % metroMeter() === 0, x = click(t, acc);
+    x.t = t; metro.nodes.push(x);
+    const side = metro.side = -metro.side;
+    metro.timers.push(setTimeout(() => {
+      const arm = $('metroArm');
+      arm.style.transition = 'transform ' + iv.toFixed(3) + 's ease-in-out';
+      arm.style.transform = 'rotate(' + (side * 22) + 'deg)';
+    }, Math.max(0, (t - now) * 1000)));
+    if (metro.timers.length > 16) metro.timers.splice(0, 8);
+    metro.n++; metro.next = t + iv;
+  }
 }
 
 /* ================= Startas ================= */
@@ -1983,7 +2089,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v7.3';
+const APP_VERSION = 'v7.4';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
