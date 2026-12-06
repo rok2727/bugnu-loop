@@ -115,6 +115,12 @@
   .wave { position: relative; width: 100%; height: 170px; touch-action: none; }
   .wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .wave .wave-head { position: absolute; top: 18px; bottom: 6px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+  /* v10.6: laisvas bangos priartinimas */
+  .wzoom { position: absolute; right: 6px; bottom: 8px; display: flex; align-items: center; gap: 4px; }
+  .wzoom button { width: 36px; height: 32px; padding: 0; border-radius: 10px; font-size: 20px; line-height: 1; background: rgba(20,20,22,.72); color: #fff; border: 1px solid rgba(255,255,255,.18); }
+  .wzoom button:disabled { opacity: .35; }
+  .wzoom span { font-size: 11px; color: #fff; background: rgba(20,20,22,.72); padding: 3px 6px; border-radius: 8px; font-variant-numeric: tabular-nums; }
+  .wzoom span:empty { display: none; }
   .wave .wave-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 14px; pointer-events: none; text-align: center; padding: 0 20px; }
   .novideo { color: var(--dim); padding: 40px 20px; text-align: center; }
   .pane { padding: 0 14px; }
@@ -320,6 +326,7 @@
       <canvas id="wave"></canvas>
       <div class="wave-head" id="waveHead"></div>
       <div class="wave-msg" id="waveMsg"></div>
+      <div class="wzoom" id="wzoom"><button data-z="-1" aria-label="Atitolinti bangą">−</button><span id="wzLbl"></span><button data-z="1" aria-label="Priartinti bangą">＋</button></div>
     </div>
     <div class="bigplay" id="bigplay"><span>▶</span></div>
     <div class="count-big hidden" id="countBig"></div>
@@ -1478,7 +1485,7 @@ async function openPlayer(it, reload = true) {
   const same = current && current.id === it.id && !reload && (multi ? mix.dur > 0 && mix.sig === trackSig(it) : !!objUrl);
   const tok = ++openTok;
   cancelCount();
-  if (!same) { stopMetro(); multiSel = false; $('gridBar').classList.add('hidden'); }
+  if (!same) { stopMetro(); multiSel = false; $('gridBar').classList.add('hidden'); zoomLvl = 0; updateZoomUI(); }
   current = it;
   if (!same) { M.pause(); M = multi ? mix : video; }
   if (!multi && mix.sig) mix.unload();       // atlaisvinam atmintį, kai grojamas paprastas įrašas
@@ -1668,8 +1675,38 @@ function peaksOf(it) {
 }
 /* Kokią įrašo dalį rodo banga: visą arba (įjungus „Tik sekcija“) tik pasirinktą sekciją */
 let waveZoom = localStorage.getItem('bl-wavezoom') === '1';
+/* v10.6: −/＋ prie bangos – rodomas 30 / 15 / 8 / 4 / 2 s langas aplink grojimo vietą; grojant puslapis
+   persiverčia, kai grojimo vieta prieina kraštą. Kol įjungta, „Tik sekcija“ nepaiso. */
+const ZOOM_SPANS = [0, 30, 15, 8, 4, 2];
+let zoomLvl = 0, zoomS = 0;
+const zoomSpan = d => Math.min(ZOOM_SPANS[zoomLvl] || d, d);
+function zoomFollow(t, center) {
+  const d = M.duration || current.duration || 0; if (!zoomLvl || !d) return false;
+  const span = zoomSpan(d), mx = Math.max(0, d - span), s0 = clamp(zoomS, 0, mx);
+  if (!center && t >= s0 && t <= s0 + span * 0.92) { zoomS = s0; return false; }
+  zoomS = clamp(center || M.paused ? t - span / 2 : t - span * 0.08, 0, mx);
+  return zoomS !== s0;
+}
+function setZoom(dl) {
+  const d = M.duration || current.duration || 0; if (!d) return;
+  let n = clamp(zoomLvl + dl, 0, ZOOM_SPANS.length - 1);
+  while (n > 0 && ZOOM_SPANS[n] >= d && dl > 0) n++;               // trumpam įrašui – iškart į mažesnį langą
+  zoomLvl = n > ZOOM_SPANS.length - 1 ? ZOOM_SPANS.length - 1 : n;
+  if (ZOOM_SPANS[zoomLvl] >= d) zoomLvl = 0;
+  zoomFollow(M.currentTime, true); updateZoomUI(); drawWave(); syncUI();
+}
+function updateZoomUI() {
+  const box = $('wzoom'); if (!box) return;
+  box.querySelector('[data-z="-1"]').disabled = !zoomLvl;
+  box.querySelector('[data-z="1"]').disabled = zoomLvl === ZOOM_SPANS.length - 1;
+  $('wzLbl').textContent = zoomLvl ? ZOOM_SPANS[zoomLvl] + ' s' : '';
+}
+$('wzoom').addEventListener('pointerdown', e => e.stopPropagation());
+$('wzoom').addEventListener('pointerup', e => e.stopPropagation());
+$('wzoom').addEventListener('click', e => { const b = e.target.closest('button[data-z]'); if (b) setZoom(+b.dataset.z); });
 function waveRange() {
   const d = M.duration || current.duration || 0;
+  if (zoomLvl && d) { const span = zoomSpan(d), s0 = clamp(zoomS, 0, Math.max(0, d - span)); return { s: s0, e: s0 + span }; }
   if (waveZoom && isSong() && d) { const L = loopAB(); return { s: L.a, e: Math.max(L.b, L.a + MIN_LOOP) }; }
   return { s: 0, e: d };
 }
@@ -1998,6 +2035,7 @@ function syncUI() {
   $('hA').firstElementChild.style.background = hc; $('hB').firstElementChild.style.background = hc;
   place($('hA'), d ? pos(L.a) : 0); place($('hB'), d ? pos(L.b) : 100); place($('head'), d ? pos(t) : 0);
   if (audioMode && d) {
+    if (zoomLvl && zoomFollow(t)) drawWave();
     const wr = waveRange(), p = (t - wr.s) / ((wr.e - wr.s) || 1) * 100;
     $('waveHead').style.left = clamp(p, 0, 100) + '%';
     $('waveHead').style.visibility = (p < -0.5 || p > 100.5) ? 'hidden' : 'visible';
@@ -2198,6 +2236,7 @@ $('multiBtn').onclick = () => {
 };
 $('waveZoomBtn').onclick = () => {
   waveZoom = !waveZoom; localStorage.setItem('bl-wavezoom', waveZoom ? '1' : '0');
+  zoomLvl = 0; updateZoomUI();
   updateSongbar(); drawWave(); syncUI();
 };
 $('cueBtn').onclick = async () => {
@@ -2442,8 +2481,23 @@ function metroTickSync(S, now, horizon) {
    Su keliais takeliais analizuojamas būgnų takelis (jei yra), kitaip visų suma.
    Snap'as: „A/B = dabar“, „+ Sekcija čia“ ir rankenėlių tempimas prisitraukia prie artimiausio takto (arba dūžio). */
 let anaBusy = null, snapMode = localStorage.getItem('bl-snap') || 'bar';
-const gridSig = it => trackSig(it) + '|' + (it.tracks || []).map(t => t.size || 0).join(',');
-const gridOK = () => !!(current && current.grid && current.grid.beats && current.grid.beats.length > 4 && current.grid.sig === gridSig(current));
+/* v10.6: tinklelis susietas su failų turiniu (pavadinimas + dydis), ne su pridėjimo id – pridėjus tą patį failą iš naujo
+   ar atkūrus iš atsarginės kopijos, tinklelis ir 📍 taškai išlieka. Seni (iki v10.6) parašai priimami ir atnaujinami. */
+const gridSig = it => 'c:' + (it.tracks || []).map(t => (t.fileName || '') + ':' + (t.size || 0)).sort().join(',');
+const sizesOf = it => (it.tracks || []).map(t => t.size || 0);
+function gridSigMatch(g, it) {
+  if (!g || !g.sig) return false;
+  if (g.sig === gridSig(it)) return true;
+  if (g.sig.startsWith('c:')) return false;
+  const exactOld = g.sig === trackSig(it) + '|' + sizesOf(it).join(',');
+  if (exactOld) { g.sig = gridSig(it); saveSoon(); return true; }
+  // senas formatas: „id|takelių id|dydžiai“ – užtenka, kad sutaptų failų dydžiai
+  const old = g.sig.split('|').pop().split(',').map(Number), cur = sizesOf(it);
+  if (!cur.length || cur.some(x => !x) || old.length !== cur.length || old.slice().sort().join() !== cur.slice().sort().join()) return false;
+  g.sig = gridSig(it); saveSoon();
+  return true;
+}
+const gridOK = () => !!(current && current.grid && current.grid.beats && current.grid.beats.length > 4 && gridSigMatch(current.grid, current));
 const gridDown = () => { const m = metroMeter(); return ((current.grid.down % m) + m) % m; };
 /* v10.5: „1“ taškai (grid.marks – laikai). Kiekvienas taškas pradeda atkarpą: nuo jo dūžio skaičiuojami taktai.
    Iki pirmo taško – grid.down (analizės ar ◀ „1“ ▶ fazė). */
@@ -2550,7 +2604,7 @@ function runAnalysis(x, meter) {
 async function analyzeSong(it, force) {
   if (!songKind(it.kind) || !(it.tracks || []).length || anaBusy) return;
   const sig = gridSig(it);
-  if (!force && it.grid && it.grid.sig === sig) return;
+  if (!force && gridSigMatch(it.grid, it)) return;
   anaBusy = it.id; updateAnaUI();
   const save = () => { if (it === current) saveSoon(); else putItem(it).catch(() => {}); };
   try {
@@ -2575,7 +2629,7 @@ function updateAnaUI() {
   let txt;
   if (busy) txt = 'Analizuojama…';
   else if (ok) txt = 'Atpažinta: ' + Math.round(g.bpm) + ' BPM. Takto „1“ bangoje pažymėtas ryškesniu brūkšniu (geriausiai matosi su „Tik sekcija“).';
-  else if (g && g.sig === gridSig(current) && g.fail) txt = 'Nepavyko atpažinti (' + g.fail + ').';
+  else if (g && gridSigMatch(g, current) && g.fail) txt = 'Nepavyko atpažinti (' + g.fail + ').';
   else txt = (current.tracks || []).length ? 'Dar neišanalizuota.' : 'Pirma pridėk įrašą.';
   $('anaTxt').textContent = txt;
   $('anaRow').querySelectorAll('button').forEach(b => { b.disabled = !ok || busy; });
@@ -2802,7 +2856,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.5';
+const APP_VERSION = 'v10.6';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
