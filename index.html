@@ -2006,8 +2006,8 @@ function loopCheck() {
 for (const el of [video, mix]) {
   const on = (ev, fn) => el.addEventListener(ev, e => { if (e.target === M) fn(e); });
   on('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); syncUI(); });
-  on('pause', () => { cueStop(); syncUI(); });
-  on('seeked', () => { cueStop(); syncUI(); });
+  on('pause', () => { cueStop(); if (metro && metro.mode !== 'free') metroCancel(); syncUI(); });
+  on('seeked', () => { cueStop(); if (metro && metro.mode !== 'free') metroCancel(); syncUI(); });
   on('ended', () => {
     if (loopOn()) { M.currentTime = loopAB().a; M.play().catch(() => {}); }
     else syncUI();
@@ -2275,7 +2275,7 @@ function startCountIn() {
       video.play().catch(() => {}); syncUI();
     }, Math.max(0, (lead + beats * iv) * 1000 - 40)));
   }
-  counting = { nodes, timers, start: t0 + beats * iv };
+  counting = { nodes, timers, start: t0 + beats * iv, pos: M.currentTime };
   syncUI();
 }
 function cancelCount() {
@@ -2291,8 +2291,10 @@ function cancelCount() {
 
 /* ================= Metronomas =================
    Dūžiai planuojami Web Audio laikrodžiu ~0.12 s į priekį (tikslu, net jei ekranas stringa).
-   Nuo v8.2 metronomas nesusietas su įrašu (įrašų pradžios būna netvarkingos): paspaudus pradeda nuo „1“
-   ir tiksi savo ritmu, kol išjungi. Tempas – iš nustatymų, sulėtinus gabalą sulėtėja ir metronomas. */
+   🧲 Išj. (arba nėra analizės): metronomas nesusietas su įrašu (v8.2) – paspaudus pradeda nuo „1“ ir tiksi
+   savo ritmu, kol išjungi. Tempas – iš nustatymų, sulėtinus gabalą sulėtėja ir metronomas.
+   🧲 Dūžiai / Taktai (v10): clickas seka gabalo dūžius iš ritmo analizės – kiekvieną dūžį („1“ kitokiu garsu)
+   arba tik takto „1“. Tiksi tik kai gabalas groja; seka sulėtinimą ir loop'o persisukimą. */
 let metro = null;
 const metroIv = () => 60 / ((current && current.bpm || 120) * (M.playbackRate || 1));
 const metroMeter = () => { const b = current && current.countBeats || 4; return b === 8 ? 4 : b; };
@@ -2301,11 +2303,13 @@ function toggleMetro() {
   const c = audioCtx();
   if (counting) startMetro(counting.start); // įjungus per įskaitą – pradės kartu su daina
   else startMetro();                         // kitaip – iškart nuo „1“
+  if (metroSync() && M.paused && !counting) toast('Metronomas seka gabalo ' + (snapMode === 'bar' ? 'taktus' : 'dūžius') + ': tiksės, kai gabalas gros');
 }
 function startMetro(at, n = 0) {
   stopMetro(true);
   const c = audioCtx();
-  metro = { next: Math.max(at || 0, c.currentTime + 0.06), n, nodes: [], timers: [], int: 0, side: 1 };
+  const S = metroSync();
+  metro = { next: Math.max(at || 0, c.currentTime + 0.06), n, nodes: [], timers: [], int: 0, side: 1, done: new Map(), mode: S ? (S.bar ? 'bar' : 'beat') : 'free' };
   metro.int = setInterval(metroTick, 25);
   metroTick();
   updateSongbar();
@@ -2320,22 +2324,83 @@ function stopMetro(quiet) {
   const arm = $('metroArm'); arm.style.transition = ''; arm.style.transform = '';
   if (!quiet) updateSongbar();
 }
+// Gabalo dūžiai clickui: tik jei įjungtas snap'as ir analizės tempas sutampa su BPM (jei analizė rado 2× – kas antras dūžis)
+function metroSync() {
+  if (!isSong() || snapMode === 'off' || !gridOK()) return null;
+  const g = current.grid, q = g.bpm / (current.bpm || 120), m = metroMeter(), dn = gridDown();
+  if (Math.abs(q - 1) < 0.04) return { beats: g.beats, down: dn, m, bar: snapMode === 'bar' };
+  if (Math.abs(q - 2) < 0.08) return { beats: g.beats.filter((_, i) => ((i - dn) % 2 + 2) % 2 === 0), down: Math.floor(dn / 2) % m, m, bar: snapMode === 'bar' };
+  return null;
+}
+function metroBeat(t, acc, iv, now) {
+  const x = click(t, acc); x.t = t; metro.nodes.push(x);
+  const side = metro.side = -metro.side;
+  metro.timers.push(setTimeout(() => {
+    const arm = $('metroArm');
+    arm.style.transition = 'transform ' + iv.toFixed(3) + 's ease-in-out';
+    arm.style.transform = 'rotate(' + (side * 22) + 'deg)';
+  }, Math.max(0, (t - now) * 1000)));
+  if (metro.timers.length > 16) metro.timers.splice(0, 8);
+}
+// Sustabdo dar neprasidėjusius clickus (pauzė, peršokimas)
+function metroCancel() {
+  if (!metro) return;
+  const now = actx ? actx.currentTime : 0;
+  metro.nodes = metro.nodes.filter(x => { if (x.t > now) { try { x.o.stop(); } catch {} try { x.g.disconnect(); } catch {} return false; } return true; });
+  metro.done.clear();
+}
 function metroTick() {
   if (!metro || !actx || !current) return;
   const now = actx.currentTime, horizon = now + 0.12;
   metro.nodes = metro.nodes.filter(x => x.t > now - 0.2);
+  const S = metroSync(), mode = S ? (S.bar ? 'bar' : 'beat') : 'free';
+  if (mode !== metro.mode) {                    // perjungus snap'ą – iš naujo
+    metroCancel(); metro.mode = mode;
+    if (mode === 'free') { metro.next = now + 0.06; metro.n = 0; }
+  }
+  if (S) return metroTickSync(S, now, horizon);
   while (metro.next < horizon) {
     const iv = metroIv();
-    const t = metro.next, acc = metro.n % metroMeter() === 0, x = click(t, acc);
-    x.t = t; metro.nodes.push(x);
-    const side = metro.side = -metro.side;
-    metro.timers.push(setTimeout(() => {
-      const arm = $('metroArm');
-      arm.style.transition = 'transform ' + iv.toFixed(3) + 's ease-in-out';
-      arm.style.transform = 'rotate(' + (side * 22) + 'deg)';
-    }, Math.max(0, (t - now) * 1000)));
-    if (metro.timers.length > 16) metro.timers.splice(0, 8);
+    const t = metro.next;
+    metroBeat(t, metro.n % metroMeter() === 0, iv, now);
     metro.n++; metro.next = t + iv;
+  }
+}
+// Susietas režimas: gabalo laiką verčiam į garso laikrodį (atsižvelgiant į greitį ir loop'o persisukimą)
+function metroTickSync(S, now, horizon) {
+  for (const [k, t] of metro.done) if (t < now - 1) metro.done.delete(k);
+  let ta, sa;                                   // atskaitos taškas: garso laikas ta atitinka gabalo laiką sa
+  if (counting && counting.pos != null) { ta = counting.start; sa = counting.pos; }
+  else if (!M.paused) { ta = now; sa = M.currentTime; }
+  else return;
+  const r = M.playbackRate || 1, from = Math.max(now, ta);
+  if (horizon <= from) return;
+  const segs = [];                              // [gabalo laikas nuo, iki, garso laikas ties „nuo“]
+  let s0 = sa + (from - ta) * r, s1 = sa + (horizon - ta) * r;
+  if (loopOn()) {
+    const R = loopAB();
+    if (R.b > R.a && s0 < R.b + 0.05) {
+      if (s1 <= R.b) segs.push([s0, s1, from]);
+      else { segs.push([s0, R.b, from]); segs.push([R.a, R.a + (s1 - R.b), from + (R.b - s0) / r]); }
+    }
+  } else segs.push([s0, s1, from]);
+  const bs = S.beats;
+  // dūžis ties pat loop'o pabaiga ir dūžis ties pradžia – tas pats momentas: paliekam tik pradžios (su „1“)
+  let cutB = Infinity;
+  if (loopOn()) { const R = loopAB(), j = lowerBound(bs, R.a - 0.03); if (j < bs.length && bs[j] < R.a + 0.03) cutB = R.b - 0.03; }
+  for (const [a, b0, t0] of segs) {
+    const b = Math.min(b0, cutB);
+    // 30 ms tolerancija: dūžis ties pat loop'o / grojimo pradžia (truputį prieš ją) irgi suskamba
+    for (let i = lowerBound(bs, a - 0.03); i < bs.length && bs[i] < b; i++) {
+      const down = ((i - S.down) % S.m + S.m) % S.m === 0;
+      if (S.bar && !down) continue;             // „Taktai“ – tik takto „1“
+      const t = Math.max(t0 + (bs[i] - a) / r, now), prev = metro.done.get(i);
+      if (t0 + (bs[i] - a) / r < now - 0.03) continue;
+      if (prev !== undefined && Math.abs(prev - t) < 0.08) continue;   // jau suplanuotas
+      metro.done.set(i, t);
+      const nx = bs[Math.min(bs.length - 1, i + (S.bar ? S.m : 1))], iv = Math.max(0.15, (nx - bs[i]) / r);
+      metroBeat(t, down, iv, now);
+    }
   }
 }
 
@@ -2586,7 +2651,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v9.5';
+const APP_VERSION = 'v10';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
