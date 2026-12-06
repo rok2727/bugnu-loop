@@ -1687,9 +1687,16 @@ let waveZoom = localStorage.getItem('bl-wavezoom') === '1';
 const ZOOM_SPANS = [0, 30, 15, 8, 4, 2];
 let zoomLvl = 0, zoomS = 0;
 const zoomSpan = d => Math.min(ZOOM_SPANS[zoomLvl] || d, d);
-function zoomFollow(t, center) {
+// v10.9: stumdant A ar B rankenėlę priartintas vaizdas rodo tą rankenėlę (ne grojimo vietą) – dar 3 s po paskutinio pajudinimo
+let zoomFocus = null;
+const focusT = () => zoomFocus && performance.now() < zoomFocus.until ? zoomFocus.t : null;
+function zoomFollow(t, center, keep) {
   const d = M.duration || current.duration || 0; if (!zoomLvl || !d) return false;
   const span = zoomSpan(d), mx = Math.max(0, d - span), s0 = clamp(zoomS, 0, mx);
+  if (keep) {                                     // rankenėlė: perstumiam tik jei išeina už krašto
+    if (t >= s0 + span * 0.06 && t <= s0 + span * 0.94) { zoomS = s0; return false; }
+    zoomS = clamp(t - span / 2, 0, mx); return zoomS !== s0;
+  }
   if (!center && t >= s0 && t <= s0 + span * 0.92) { zoomS = s0; return false; }
   zoomS = clamp(center || M.paused ? t - span / 2 : t - span * 0.08, 0, mx);
   return zoomS !== s0;
@@ -2053,7 +2060,8 @@ function syncUI() {
   $('hA').firstElementChild.style.background = hc; $('hB').firstElementChild.style.background = hc;
   place($('hA'), d ? pos(L.a) : 0); place($('hB'), d ? pos(L.b) : 100); place($('head'), d ? pos(t) : 0);
   if (audioMode && d) {
-    if (zoomLvl && zoomFollow(t)) drawWave();
+    const ft = focusT();
+    if (zoomLvl && (ft !== null ? zoomFollow(ft, false, true) : zoomFollow(t))) drawWave();
     const wr = waveRange(), p = (t - wr.s) / ((wr.e - wr.s) || 1) * 100;
     $('waveHead').style.left = clamp(p, 0, 100) + '%';
     $('waveHead').style.visibility = (p < -0.5 || p > 100.5) ? 'hidden' : 'visible';
@@ -2190,6 +2198,7 @@ function setAB(which, v) {
     }
   }
   current.loop = true;
+  { const R = isSong() ? loopAB() : curLoop(); zoomFocus = { t: which === 'A' ? R.a : R.b, until: performance.now() + 3000 }; }
   saveSoon(); syncUI(); drawWave();
 }
 document.querySelector('.ab').addEventListener('click', e => {
@@ -2874,7 +2883,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.8';
+const APP_VERSION = 'v10.9';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
