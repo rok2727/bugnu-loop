@@ -6,11 +6,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Būgnai">
+<meta name="apple-mobile-web-app-title" content="DROOLP">
 <meta name="theme-color" content="#121212">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>Būgnų loop'as</title>
+<title>DROOLP</title>
 <style>
   :root {
     --bg: #121212; --panel: #1d1d1f; --panel2: #2a2a2d; --line: #3a3a3e;
@@ -45,10 +45,18 @@
   .list { display: flex; flex-direction: column; gap: 8px; }
   .card { background: var(--panel); border-radius: 14px; padding: 10px 10px 10px 12px; display: flex; gap: 12px; align-items: center; }
   .card:active { background: var(--panel2); }
-  .prio { flex: none; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
-    font-weight: 700; background: var(--panel2); color: var(--dim); }
-  .prio.p1 { background: var(--accent); color: #1a1000; }
-  .prio.p2 { background: var(--accent-dim); color: var(--accent); }
+  .logo { font-weight: 800; letter-spacing: 1px !important; }
+  .logo span { color: var(--accent); }
+  .sort-btn { font-size: 14px; padding: 9px 12px; border-radius: 20px; color: var(--dim); background: var(--panel); }
+  .sort-btn.on { background: var(--blue); color: #001428; font-weight: 600; }
+  .tabs button { letter-spacing: .5px; }
+  .card .pos { flex: none; width: 22px; text-align: center; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .card .mv { flex: none; display: flex; gap: 4px; }
+  .card .mv button { width: 40px; height: 40px; padding: 0; font-size: 16px; border-radius: 10px; }
+  .card .mv button:disabled { opacity: .25; }
+  .sorting .card:active { background: var(--panel); }
+  .card.flash { animation: flash .6s ease-out; }
+  @keyframes flash { from { background: rgba(90,169,255,.35); } to { background: var(--panel); } }
   .card .body { flex: 1; min-width: 0; }
   .card .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card .pat { color: var(--accent); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -171,12 +179,13 @@
 <!-- SĄRAŠAS -->
 <section id="list" class="screen">
   <header class="bar">
-    <h1>Būgnų loop'as</h1>
+    <h1 class="logo">DR<span>OO</span>LP</h1>
+    <button class="sort-btn" id="sortBtn" aria-label="Rikiuoti">↕ Rikiuoti</button>
     <button class="icon-btn primary" id="addBtn" aria-label="Naujas">＋</button>
   </header>
   <div class="tabs" id="tabs">
-    <button data-f="lesson">Fill'ai ir bitai<span class="n"></span></button>
-    <button data-f="song">Grupė<span class="n"></span></button>
+    <button data-f="lesson">BYTAI<span class="n"></span></button>
+    <button data-f="song">KV<span class="n"></span></button>
   </div>
   <div class="list" id="items"></div>
   <div class="foot">
@@ -194,10 +203,6 @@
     <h1 id="editTitle" style="font-size:20px">Naujas</h1>
   </header>
   <div class="field"><label>Pavadinimas</label><input type="text" id="fTitle"></div>
-  <div class="field"><label>Prioritetas (1 = svarbiausia)</label>
-    <div class="seg" id="fPrio">
-      <button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5">5</button>
-    </div></div>
   <div class="field"><label id="fFileLbl">Video</label>
     <div class="videobox">
       <div class="thumb" id="fThumb"></div>
@@ -450,9 +455,47 @@ window.addEventListener('pagehide', () => { flushSave(); });
 /* ================= Sąrašas ================= */
 let items = [];
 let tab = localStorage.getItem('bl-tab') === 'song' ? 'song' : 'lesson';
+let sortMode = false, flashId = null;
+const byOrder = (a, b) => (a.order - b.order) || a.title.localeCompare(b.title, 'lt');
+const tabList = () => items.filter(i => i.kind === tab).sort(byOrder);
 
-async function renderList() {
+/* Senesniems įrašams (su prioritetu 1–5) tvarka sudaroma vieną kartą pagal buvusį rikiavimą */
+async function ensureOrder() {
+  const changed = [];
+  for (const kind of ['lesson', 'song']) {
+    const all = items.filter(i => i.kind === kind);
+    const missing = all.filter(i => typeof i.order !== 'number')
+      .sort((a, b) => ((a.prio || 3) - (b.prio || 3)) || ((a.lastPlayed || 0) - (b.lastPlayed || 0)) || a.title.localeCompare(b.title, 'lt'));
+    let next = Math.max(-1, ...all.filter(i => typeof i.order === 'number').map(i => i.order)) + 1;
+    for (const it of missing) { it.order = next++; changed.push(it); }
+  }
+  for (const it of changed) await putItem(it);
+}
+/* Perkėlimas: dir = -1 (aukštyn), 1 (žemyn), 'top' (į viršų). Po to tvarka sunumeruojama 0, 1, 2… */
+// Perkėlimai vykdomi po vieną ir visada nuo naujausių duomenų (greitai spaudant nesusipainioja)
+let moveChain = Promise.resolve();
+function moveItem(id, dir) { return (moveChain = moveChain.then(() => doMove(id, dir)).catch(() => {})); }
+async function doMove(id, dir) {
   items = (await getAll()).map(normalize);
+  const list = tabList(), i = list.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const [it] = list.splice(i, 1);
+  const j = dir === 'top' ? 0 : clamp(i + dir, 0, list.length);
+  list.splice(j, 0, it);
+  const changed = [];
+  list.forEach((x, k) => { if (x.order !== k) { x.order = k; changed.push(x); } });
+  for (const x of changed) await putItem(x);
+  flashId = id;
+  await renderList();
+}
+
+let renderTok = 0;
+async function renderList() {
+  const tok = ++renderTok;
+  const fresh = (await getAll()).map(normalize);
+  if (tok !== renderTok) return;              // vėlesnis piešimas jau vyksta
+  items = fresh;
+  await ensureOrder();
   const counts = { lesson: 0, song: 0 };
   items.forEach(i => counts[i.kind]++);
   document.querySelectorAll('#tabs button').forEach(b => {
@@ -463,17 +506,19 @@ async function renderList() {
   const total = files.reduce((s, i) => s + (i.videoSize || 0), 0);
   $('usage').textContent = files.length ? 'Failai telefone: ' + files.length + ' vnt., ' + size(total) : '';
 
-  const list = items
-    .filter(i => i.kind === tab)
-    .sort((a, b) => (a.prio - b.prio) || ((a.lastPlayed || 0) - (b.lastPlayed || 0)) || a.title.localeCompare(b.title, 'lt'));
+  const list = tabList();
   const box = $('items');
+  box.classList.toggle('sorting', sortMode);
+  $('sortBtn').classList.toggle('on', sortMode);
+  $('sortBtn').textContent = sortMode ? 'Baigta' : '↕ Rikiuoti';
+  $('sortBtn').classList.toggle('hidden', list.length < 2 && !sortMode);
   if (!list.length) {
     box.innerHTML = tab === 'song'
       ? '<div class="empty"><b>Grupės gabalų dar nėra.</b><br><br>Spausk <b>＋</b> ir įkelk gabalo įrašą (mp3, m4a ar video).<br>Tada klausydamas spausk <b>„＋ Sekcija čia“</b>, kai prasideda nauja dalis: posmas, priedainis ir t. t.</div>'
       : '<div class="empty"><b>Sąrašas tuščias.</b><br><br>Spausk <b>＋</b> ir pridėk pirmą fill\'ą ar bitą:<br>pavadinimą, video iš telefono ir paterną.</div>';
     return;
   }
-  box.innerHTML = list.map(i => {
+  box.innerHTML = list.map((i, idx) => {
     const meta = [];
     if (i.kind === 'song' && i.duration) meta.push(fmtShort(i.duration));
     meta.push(ago(i.lastPlayed));
@@ -483,18 +528,24 @@ async function renderList() {
     let th = '';
     if (i.hasVideo) th = i.thumb ? `<div class="thumb" style="background-image:url(${i.thumb})"></div>`
       : (i.kind === 'song' ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
+    const mv = sortMode ? `<div class="mv">
+        <button data-mv="top" ${idx === 0 ? 'disabled' : ''} aria-label="Į viršų">⤒</button>
+        <button data-mv="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Aukštyn">▲</button>
+        <button data-mv="1" ${idx === list.length - 1 ? 'disabled' : ''} aria-label="Žemyn">▼</button>
+      </div>` : '';
     return `
-    <div class="card" data-id="${esc(i.id)}">
-      <div class="prio p${i.prio}">${i.prio}</div>
+    <div class="card${i.id === flashId ? ' flash' : ''}" data-id="${esc(i.id)}">
+      <div class="pos">${idx + 1}</div>
       <div class="body">
         <div class="t">${esc(i.title) || '(be pavadinimo)'}</div>
         ${i.pattern ? `<div class="pat mono">${esc(i.pattern.split('\n')[0])}</div>` : ''}
         <div class="meta">${meta.join(' · ')}</div>
         ${strip(i)}
       </div>
-      ${th}
+      ${sortMode ? mv : th}
     </div>`;
   }).join('');
+  flashId = null;
 }
 // Gabalo sekcijų juostelė sąraše (spalvos pagal tipą)
 function strip(i) {
@@ -509,14 +560,17 @@ $('tabs').addEventListener('click', e => {
 });
 $('items').addEventListener('click', e => {
   const c = e.target.closest('.card'); if (!c) return;
+  const mv = e.target.closest('button[data-mv]');
+  if (sortMode) { if (mv) moveItem(c.dataset.id, mv.dataset.mv === 'top' ? 'top' : +mv.dataset.mv); return; }
   const it = items.find(i => i.id === c.dataset.id);
   if (it) openPlayer(it);
 });
-$('addBtn').onclick = () => openEdit(null);
+$('sortBtn').onclick = () => { sortMode = !sortMode; renderList(); };
+$('addBtn').onclick = () => { sortMode = false; openEdit(null); };
 
 /* Atsarginė kopija (be failų) */
 $('exportBtn').onclick = async () => {
-  const data = JSON.stringify({ app: 'bugnu-loop', v: 3, date: new Date().toISOString(), items: await getAll() }, null, 2);
+  const data = JSON.stringify({ app: 'droolp', v: 4, date: new Date().toISOString(), items: await getAll() }, null, 2);
   const blob = new Blob([data], { type: 'application/json' });
   const name = 'bugnu-loop-' + new Date().toISOString().slice(0, 10) + '.json';
   const file = new File([blob], name, { type: 'application/json' });
@@ -551,7 +605,6 @@ function seg(id, val) {
   document.querySelectorAll('#' + id + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === String(val)));
 }
 function segVal(id) { const b = document.querySelector('#' + id + ' button.on'); return b ? b.dataset.v : null; }
-$('fPrio').addEventListener('click', e => { const b = e.target.closest('button'); if (b) seg('fPrio', b.dataset.v); });
 
 function setThumbBox(el, it) {
   el.style.backgroundImage = it && it.thumb ? `url(${it.thumb})` : '';
@@ -560,7 +613,9 @@ function setThumbBox(el, it) {
 function openEdit(it, ret) {
   editReturn = ret || 'list';
   const kind = it ? it.kind : tab, song = kind === 'song';
-  editing = it ? { ...it } : { id: uid(), kind, title: '', prio: 3, link: '', pattern: '', notes: '',
+  // naujas įrašas atsiduria sąrašo viršuje
+  const minOrder = Math.min(0, ...items.filter(i => i.kind === kind).map(i => i.order || 0));
+  editing = it ? { ...it } : { id: uid(), kind, order: minOrder - 1, title: '', link: '', pattern: '', notes: '',
     hasVideo: false, loops: [newLoop(song ? FULL_SONG : 'Loop 1')], cur: 0, mirror: false, loop: true,
     plays: 0, lastPlayed: 0, created: Date.now() };
   pendingVideo = null;
@@ -571,7 +626,6 @@ function openEdit(it, ret) {
   $('fNotes').placeholder = song ? 'pvz. tonacija, tempas, kas groja intro' : 'pvz. tempas 90, akcentai ant 1 ir 3';
   $('fTitle').value = editing.title; $('fLink').value = editing.link || '';
   $('fPattern').value = editing.pattern || ''; $('fNotes').value = editing.notes || '';
-  seg('fPrio', editing.prio);
   $('fVideoInfo').innerHTML = editing.hasVideo
     ? '<b>Failas įkeltas</b>' + esc(editing.videoName || '') + (editing.videoSize ? ', ' + size(editing.videoSize) : '')
     : 'Nėra failo';
@@ -606,7 +660,6 @@ $('saveBtn').onclick = async () => {
   it.link = $('fLink').value.trim();
   it.pattern = $('fPattern').value.replace(/\s+$/, '');
   it.notes = $('fNotes').value.trim();
-  it.prio = +(segVal('fPrio') || 3);
   $('saveBtn').disabled = true;
   $('saveBtn').textContent = newVideo ? 'Saugomas failas…' : 'Saugoma…';
   try {

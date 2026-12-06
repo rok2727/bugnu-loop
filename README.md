@@ -1,7 +1,7 @@
-# Būgnų loop'as
+# DROOLP
 
-PWA būgnų fill'ams ir bitams mokytis iPhone: sąrašas (mokausi / kartoju / išmokta, prioritetas,
-paternas, nuoroda) ir video grotuvas su A–B loop'u, sulėtinimu ir veidrodiniu vaizdu.
-Video failai saugomi tik telefone (IndexedDB), niekur nesiunčiami.
+Drum + loop. PWA būgnams mokytis iPhone: BYTAI (fill'ai ir bitai iš reelsų, YouTube) ir KV (grupės gabalai
+su garso banga ir sekcijomis). Video grotuvas su A–B loop'u, sulėtinimu ir veidrodiniu vaizdu.
+Failai saugomi tik telefone (IndexedDB), niekur nesiunčiami.
 
 Įdiegimas: atidaryk Safari → Bendrinti → „Pridėti į pradžios ekraną“.

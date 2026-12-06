@@ -1,7 +1,7 @@
 {
-  "name": "Būgnų loop'as",
-  "short_name": "Būgnai",
-  "description": "Būgnų fill'ų ir bitų mokymasis: sąrašas ir video su A–B loop'u.",
+  "name": "DROOLP",
+  "short_name": "DROOLP",
+  "description": "DROOLP: būgnų bitų ir grupės gabalų mokymasis su A–B loop'u ir sulėtinimu.",
   "lang": "lt",
   "start_url": "./",
   "scope": "./",
