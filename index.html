@@ -182,6 +182,26 @@
   .sheet .hint { text-align: center; color: var(--dim); font-size: 12px; }
   .presets button { padding: 12px 2px; font-size: 14px; }
 
+  /* ---------- Kelių takelių gabalai (TEST) ---------- */
+  .mixer { margin: 12px 14px 0; background: var(--panel); border-radius: 14px; padding: 4px 10px 6px; }
+  .mixer .mt { font-size: 12px; color: var(--dim); padding: 6px 2px 2px; display: flex; justify-content: space-between; }
+  .mixer .mt button { font-size: 12px; padding: 3px 10px; border-radius: 12px; color: var(--dim); }
+  .mrow { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  .mrow .mtog { flex: none; width: 44%; text-align: left; padding: 11px 12px; font-size: 15px; font-weight: 600;
+    background: rgba(76,195,138,.18); color: var(--ok); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mrow.off .mtog { background: var(--panel2); color: var(--dim); font-weight: 400; text-decoration: line-through; }
+  .mrow input[type=range] { flex: 1; min-width: 0; accent-color: var(--ok); height: 36px; margin: 0; }
+  .mrow.off input[type=range] { opacity: .35; }
+  .tracks-edit { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  .trow { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 4px 4px 4px 10px; }
+  .trow .ti { font-size: 18px; flex: none; }
+  .field .trow input[type=text] { flex: 1; min-width: 0; width: auto; background: transparent; border: 0; border-radius: 0; outline: none; font-size: 16px; padding: 8px 0; }
+  .trow .ts { font-size: 12px; color: var(--dim); white-space: nowrap; flex: none; }
+  .trow button { flex: none; padding: 8px 10px; background: transparent; color: var(--warn); }
+  .add-tracks { width: 100%; border: 1px dashed var(--line) !important; background: transparent; color: var(--accent); font-weight: 600; padding: 13px; }
+  .hint-s { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.4; }
+
   .toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 24px); transform: translateX(-50%);
     background: #333; color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px; z-index: 30;
     transition: opacity .3s; pointer-events: none; max-width: 90vw; text-align: center; }
@@ -199,6 +219,7 @@
   <div class="tabs" id="tabs">
     <button data-f="lesson">BYTAI<span class="n"></span></button>
     <button data-f="song">KV<span class="n"></span></button>
+    <button data-f="multi">TEST<span class="n"></span></button>
   </div>
   <div class="list" id="items"></div>
   <div class="foot">
@@ -217,13 +238,19 @@
     <h1 id="editTitle" style="font-size:20px">Naujas</h1>
   </header>
   <div class="field"><label>Pavadinimas</label><input type="text" id="fTitle"></div>
-  <div class="field"><label id="fFileLbl">Video</label>
+  <div class="field" id="fFileField"><label id="fFileLbl">Video</label>
     <div class="videobox">
       <div class="thumb" id="fThumb"></div>
       <div class="info" id="fVideoInfo">Nėra failo</div>
       <button id="fVideoBtn">Pasirinkti</button>
       <input type="file" id="fVideo" class="hidden">
     </div></div>
+  <div class="field hidden" id="fTracksField"><label>Takeliai (kiekvienas instrumentas atskirai)</label>
+    <div class="tracks-edit" id="fTracks"></div>
+    <button class="add-tracks" id="fAddTracks">＋ Pridėti takelius</button>
+    <input type="file" id="fTrackFiles" class="hidden" multiple>
+    <div class="hint-s">Pvz. būgnai, bosas, gitara, vokalas. Visi to paties gabalo ir vienodo ilgio (eksportuoti nuo pačios pradžios). Galima pažymėti kelis failus iš karto.</div>
+  </div>
   <div class="field"><label id="fLinkLbl">Nuoroda</label><input type="url" id="fLink" placeholder="https://..." autocapitalize="off" autocorrect="off"></div>
   <div class="field"><label>Natos / paternas</label><textarea id="fPattern" class="mono" placeholder="R L R K  R L R K" autocapitalize="characters"></textarea></div>
   <div class="field"><label>Pastabos</label><textarea id="fNotes" placeholder="pvz. tempas 90, akcentai ant 1 ir 3"></textarea></div>
@@ -251,7 +278,7 @@
     <div class="count-big hidden" id="countBig"></div>
   </div>
   <div class="novideo hidden" id="novideo">
-    Šitam įrašui dar nėra failo.<br><br>
+    <span id="novideoTxt">Šitam įrašui dar nėra failo.</span><br><br>
     <button class="primary" id="pAddVideo">Pridėti failą</button>
   </div>
 
@@ -295,6 +322,8 @@
       <button class="play primary" id="playBtn">▶</button>
       <button id="loopBtn" class="on">⟲ Loop</button>
     </div>
+
+    <div class="mixer hidden" id="mixer"></div>
 
     <div class="speed">
       <div class="lbl"><span>Greitis</span><span id="speedVal">100 %</span></div>
@@ -344,6 +373,217 @@
 </div>
 
 <div class="toast hidden" id="toast"></div>
+
+<!-- Kelių takelių mikseris (AudioWorklet). Paleidžiamas atskirame garso sraute, todėl visi takeliai
+     groja tiksliai kartu, loop'as persisuka be spragų, o sulėtinimas nekeičia tono (WSOLA). -->
+<script type="text/plain" id="mixerCode">
+'use strict';
+const FADE = 1 / 192;                       // ~4 ms tildymas prieš šuolį / pauzę (be spragtelėjimų)
+class DroolpMixer extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    const sr = sampleRate;
+    this.tr = []; this.len = 0;
+    this.pos = 0; this.playing = false; this.startAt = 0; this.rate = 1; this.nextRate = 0;
+    this.lo = false; this.la = 0; this.lb = 0; this.xf = 0;
+    this.fade = 0; this.want = 1; this.jump = -1; this.stopReq = false;
+    this.seq = 0; this.cnt = 0; this.oL = 0; this.oR = 0;
+    // WSOLA: ~43 ms langai, 50 % persidengimas, sujungimo vieta ieškoma ±12 ms
+    const N = 1 << Math.round(Math.log2(sr * 0.045));
+    this.N = N; this.H = N >> 1; this.DEC = 4;
+    this.D = Math.round(sr * 0.012 / this.DEC) * this.DEC;
+    this.win = new Float32Array(N);
+    for (let k = 0; k < N; k++) this.win[k] = 0.5 - 0.5 * Math.cos(2 * Math.PI * k / N);
+    this.olaL = new Float32Array(N); this.olaR = new Float32Array(N);
+    this.qL = new Float32Array(this.H); this.qR = new Float32Array(this.H);
+    this.qn = 0; this.qi = 0; this.apos = 0; this.prevEnd = -1; this.rbase = 0;
+    this.T = new Float32Array(this.H); this.C = new Float32Array(this.H + 2 * this.D);
+    this.Td = new Float32Array(this.H / this.DEC); this.Cd = new Float32Array((this.H + 2 * this.D) / this.DEC);
+    this.port.onmessage = e => this.msg(e.data);
+  }
+  msg(m) {
+    const sr = sampleRate;
+    if (m.seq) this.seq = m.seq;
+    switch (m.type) {
+      case 'load':
+        this.tr = m.tracks.map(t => ({ L: t.L, R: t.R, len: t.L.length, g: t.g, tg: t.g }));
+        this.len = this.tr.reduce((a, t) => Math.max(a, t.len), 0);
+        this.playing = false; this.pos = 0; this.reset();
+        break;
+      case 'clear': this.tr = []; this.len = 0; this.playing = false; break;
+      case 'gains': m.g.forEach((g, k) => { if (this.tr[k]) this.tr[k].tg = g; }); break;
+      case 'loop': this.setLoop(m.loop); break;
+      case 'rate':
+        if (this.playing && this.fade > 0) { this.nextRate = m.v; if (this.jump === -1) this.jump = -2; this.want = 0; }
+        else { this.rate = m.v; this.nextRate = 0; this.reset(); }
+        break;
+      case 'seek': {
+        this.setLoop(m.loop);
+        const p = Math.max(0, Math.round(m.pos * sr));
+        if (this.playing && this.fade > 0) { this.jump = p; this.want = 0; }
+        else { this.pos = p; this.jump = -1; this.reset(); }
+        break;
+      }
+      case 'play':
+        this.setLoop(m.loop);
+        if (this.playing && this.fade > 0 && !m.at) { this.jump = Math.round(m.pos * sr); this.want = 0; this.stopReq = false; break; }
+        this.pos = Math.max(0, Math.round(m.pos * sr)); this.reset();
+        if (this.nextRate) { this.rate = this.nextRate; this.nextRate = 0; }
+        this.startAt = m.at || 0; this.playing = true; this.fade = 0; this.want = 1;
+        this.jump = -1; this.stopReq = false;
+        break;
+      case 'pause':
+        if (this.playing) { if (this.fade > 0) { this.stopReq = true; this.want = 0; } else this.playing = false; }
+        break;
+    }
+    this.report();
+  }
+  setLoop(L) {
+    const sr = sampleRate;
+    if (L && L[1] > L[0]) {
+      this.lo = true; this.la = Math.round(L[0] * sr); this.lb = Math.round(L[1] * sr);
+      this.xf = Math.min(256, (this.lb - this.la) >> 2);
+      // jei dabar esam toli už naujos pabaigos, šokam į pradžią
+      const raw = this.rate === 1 ? this.pos : this.apos;
+      if (this.playing && this.fade > 0 && this.jump === -1 && raw >= this.lb + this.N) { this.jump = this.la; this.want = 0; }
+    } else this.lo = false;
+  }
+  reset() { this.apos = this.pos; this.rbase = this.pos; this.prevEnd = -1; this.qn = this.qi = 0; this.olaL.fill(0); this.olaR.fill(0); }
+  cur() {
+    let p = this.rate === 1 ? this.pos : this.rbase + this.qi * this.rate;
+    if (this.lo && p >= this.lb) p = this.la + (p - this.lb) % (this.lb - this.la);
+    return p;
+  }
+  report() {
+    const sr = sampleRate, p = this.jump >= 0 ? this.jump : this.cur();
+    const t = this.startAt > currentTime ? this.startAt : currentTime;
+    this.port.postMessage({ type: 'pos', pos: p / sr, t, playing: this.playing, seq: this.seq });
+  }
+  // visų takelių suma vienoje vietoje (be loop'o)
+  mixAt(p) {
+    let l = 0, r = 0;
+    if (p >= 0) {
+      const tr = this.tr;
+      for (let k = 0; k < tr.length; k++) {
+        const t = tr[k], g = t.g;
+        if (g > 0 && p < t.len) { const a = t.L[p]; l += a * g; r += (t.R ? t.R[p] : a) * g; }
+      }
+    }
+    this.oL = l * (1 / 32768); this.oR = r * (1 / 32768);
+  }
+  // „begalinis“ signalas su loop'u: už B tęsiasi nuo A, paskutinės ~5 ms sklandžiai pereina į A
+  vread(p) {
+    if (this.lo) {
+      const la = this.la, lb = this.lb, len = lb - la, xf = this.xf;
+      if (p >= lb) p = la + (p - lb) % len;
+      if (xf > 0 && p >= lb - xf) {
+        const w = (p - (lb - xf)) / xf;
+        this.mixAt(p); const l1 = this.oL, r1 = this.oR;
+        this.mixAt(p - len);
+        this.oL = l1 * (1 - w) + this.oL * w; this.oR = r1 * (1 - w) + this.oR * w;
+        return;
+      }
+    }
+    this.mixAt(p);
+  }
+  // WSOLA: kitas gabaliukas imamas ten, kur jo banga geriausiai sutampa su ankstesnio tęsiniu
+  search(nom) {
+    const H = this.H, D = this.D, DEC = this.DEC, T = this.T, C = this.C, Td = this.Td, Cd = this.Cd;
+    const pe = this.prevEnd, c0 = nom - D, CL = H + 2 * D;
+    for (let j = 0; j < H; j++) { this.vread(pe + j); T[j] = this.oL + this.oR; }
+    for (let j = 0; j < CL; j++) { this.vread(c0 + j); C[j] = this.oL + this.oR; }
+    const tl = H / DEC, cl = CL / DEC, span = cl - tl;
+    let te = 0;
+    for (let j = 0; j < tl; j++) { let s = 0; for (let m = 0; m < DEC; m++) s += T[j * DEC + m]; Td[j] = s; te += s * s; }
+    if (te < 1e-9) return nom;               // tyla: nėra ko derinti
+    for (let j = 0; j < cl; j++) { let s = 0; for (let m = 0; m < DEC; m++) s += C[j * DEC + m]; Cd[j] = s; }
+    let e = 0; for (let j = 0; j < tl; j++) e += Cd[j] * Cd[j];
+    let bo = span >> 1, bv = -Infinity;
+    for (let o = 0; o <= span; o++) {
+      let c = 0; for (let j = 0; j < tl; j++) c += Td[j] * Cd[o + j];
+      const v = c / Math.sqrt(e + 1e-9);
+      if (v > bv) { bv = v; bo = o; }
+      if (o < span) { const a = Cd[o + tl], b = Cd[o]; e += a * a - b * b; if (e < 0) e = 0; }
+    }
+    // patikslinimas pilna raiška
+    const b0 = bo * DEC; let fb = b0, fv = -Infinity;
+    for (let o = Math.max(0, b0 - DEC); o <= Math.min(2 * D, b0 + DEC); o++) {
+      let c = 0, en = 0;
+      for (let j = 0; j < H; j += 2) { const x = C[o + j]; c += T[j] * x; en += x * x; }
+      const v = c / Math.sqrt(en + 1e-9);
+      if (v > fv) { fv = v; fb = o; }
+    }
+    return c0 + fb;
+  }
+  frame() {
+    const N = this.N, H = this.H;
+    if (!this.lo && this.apos >= this.len) return false;
+    let best = Math.round(this.apos);
+    if (this.prevEnd >= 0) best = this.search(best);
+    const w = this.win, oL = this.olaL, oR = this.olaR;
+    for (let k = 0; k < N; k++) { this.vread(best + k); const wk = w[k]; oL[k] += this.oL * wk; oR[k] += this.oR * wk; }
+    this.qL.set(oL.subarray(0, H)); this.qR.set(oR.subarray(0, H));
+    oL.copyWithin(0, H); oL.fill(0, H); oR.copyWithin(0, H); oR.fill(0, H);
+    this.qn = H; this.qi = 0;
+    this.rbase = this.apos; this.prevEnd = best + H; this.apos += H * this.rate;
+    if (this.lo) {
+      const len = this.lb - this.la;
+      if (this.apos >= this.lb && this.prevEnd >= this.lb) { this.apos -= len; this.prevEnd -= len; }
+    }
+    return true;
+  }
+  finish(L, R, i) {
+    L.fill(0, i); if (R !== L) R.fill(0, i);
+    this.playing = false; this.pos = this.len; this.reset();
+    this.port.postMessage({ type: 'ended', seq: this.seq });
+  }
+  process(_, outputs) {
+    const out = outputs[0], L = out[0], R = out[1] || out[0], n = L.length;
+    for (const t of this.tr) { const d = t.tg - t.g; t.g += d > 0.04 ? 0.04 : d < -0.04 ? -0.04 : d; }
+    if (!this.playing || !this.tr.length) return true;
+    let i0 = 0;
+    if (this.startAt) {
+      const k = Math.round((this.startAt - currentTime) * sampleRate);
+      if (k >= n) return true;
+      i0 = Math.max(0, k); this.startAt = 0;
+    }
+    for (let i = i0; i < n; i++) {
+      if (this.want === 0) {
+        this.fade -= FADE;
+        if (this.fade <= 0) {
+          this.fade = 0;
+          if (this.jump !== -1) {
+            const p = this.jump === -2 ? Math.round(this.cur()) : this.jump;
+            this.jump = -1;
+            if (this.nextRate) { this.rate = this.nextRate; this.nextRate = 0; }
+            this.pos = p; this.reset();
+          }
+          if (this.stopReq) { this.stopReq = false; this.playing = false; L.fill(0, i); if (R !== L) R.fill(0, i); this.report(); return true; }
+          this.want = 1;
+        }
+      } else if (this.fade < 1) { this.fade += FADE; if (this.fade > 1) this.fade = 1; }
+      if (this.rate === 1) {
+        const p = this.pos;
+        if (!this.lo && p >= this.len) { this.finish(L, R, i); return true; }
+        this.vread(p);
+        let q = p + 1;
+        if (this.lo && q >= this.lb) {
+          if (q === this.lb) q = this.la;      // įprastas persisukimas (perėjimas jau sušvelnintas)
+          else if (this.jump === -1) { this.jump = this.la; this.want = 0; }
+        }
+        this.pos = q;
+      } else {
+        if (this.qi >= this.qn && !this.frame()) { this.finish(L, R, i); return true; }
+        this.oL = this.qL[this.qi]; this.oR = this.qR[this.qi]; this.qi++;
+      }
+      L[i] = this.oL * this.fade; if (R !== L) R[i] = this.oR * this.fade;
+    }
+    if (++this.cnt >= 8) { this.cnt = 0; this.report(); }
+    return true;
+  }
+}
+registerProcessor('droolp-mixer', DroolpMixer);
+</script>
 
 <script>
 'use strict';
@@ -442,12 +682,16 @@ function show(id) {
 }
 const newLoop = (name, a = 0, b = 0, speed = 1) => ({ id: uid(), name, a, b, speed });
 const FULL_SONG = 'Visa daina';
+// Įrašų rūšys: lesson = BYTAI (fill'ai, bitai), song = KV (vienas gabalo įrašas), multi = TEST (gabalas iš kelių takelių)
+const KINDS = ['lesson', 'song', 'multi'];
+const songKind = k => k === 'song' || k === 'multi';   // abu turi sekcijas, įskaitą, garso bangą
 
 /* Senesnių įrašų pervedimas į naują formatą */
 function normalize(it) {
-  if (!it.kind) it.kind = 'lesson';
+  if (!KINDS.includes(it.kind)) it.kind = 'lesson';
+  if (it.kind === 'multi' && !Array.isArray(it.tracks)) it.tracks = [];
   if (!Array.isArray(it.loops) || !it.loops.length) {
-    it.loops = [newLoop(it.kind === 'song' ? FULL_SONG : 'Loop 1', it.a || 0, it.b || 0, it.speed || 1)];
+    it.loops = [newLoop(songKind(it.kind) ? FULL_SONG : 'Loop 1', it.a || 0, it.b || 0, it.speed || 1)];
     it.cur = 0;
   }
   delete it.a; delete it.b; delete it.speed;
@@ -485,13 +729,17 @@ async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flushSave();
-  else if (!$('player').classList.contains('hidden')) keepAwake(true);
+  else {
+    if (!$('player').classList.contains('hidden')) keepAwake(true);
+    // grįžus į app'są: jei iPhone fone sustabdė garsą, rodom pauzę (kitas paspaudimas vėl paleis)
+    if (M === mix && !mix.paused && actx && actx.state !== 'running') { mix.pause(); syncUI(); }
+  }
 });
 window.addEventListener('pagehide', () => { flushSave(); });
 
 /* ================= Sąrašas ================= */
 let items = [];
-let tab = localStorage.getItem('bl-tab') === 'song' ? 'song' : 'lesson';
+let tab = KINDS.includes(localStorage.getItem('bl-tab')) ? localStorage.getItem('bl-tab') : 'lesson';
 let sortMode = false, flashId = null;
 const byOrder = (a, b) => (a.order - b.order) || a.title.localeCompare(b.title, 'lt');
 const tabList = () => items.filter(i => i.kind === tab).sort(byOrder);
@@ -499,7 +747,7 @@ const tabList = () => items.filter(i => i.kind === tab).sort(byOrder);
 /* Senesniems įrašams (su prioritetu 1–5) tvarka sudaroma vieną kartą pagal buvusį rikiavimą */
 async function ensureOrder() {
   const changed = [];
-  for (const kind of ['lesson', 'song']) {
+  for (const kind of KINDS) {
     const all = items.filter(i => i.kind === kind);
     const missing = all.filter(i => typeof i.order !== 'number')
       .sort((a, b) => ((a.prio || 3) - (b.prio || 3)) || ((a.lastPlayed || 0) - (b.lastPlayed || 0)) || a.title.localeCompare(b.title, 'lt'));
@@ -533,7 +781,7 @@ async function renderList() {
   if (tok !== renderTok) return;              // vėlesnis piešimas jau vyksta
   items = fresh;
   await ensureOrder();
-  const counts = { lesson: 0, song: 0 };
+  const counts = { lesson: 0, song: 0, multi: 0 };
   items.forEach(i => counts[i.kind]++);
   document.querySelectorAll('#tabs button').forEach(b => {
     b.classList.toggle('on', b.dataset.f === tab);
@@ -552,19 +800,22 @@ async function renderList() {
   if (!list.length) {
     box.innerHTML = tab === 'song'
       ? '<div class="empty"><b>Grupės gabalų dar nėra.</b><br><br>Spausk <b>＋</b> ir įkelk gabalo įrašą (mp3, m4a ar video).<br>Tada klausydamas spausk <b>„＋ Sekcija čia“</b>, kai prasideda nauja dalis: posmas, priedainis ir t. t.</div>'
+      : tab === 'multi'
+      ? '<div class="empty"><b>Kelių takelių gabalai (bandymas).</b><br><br>Spausk <b>＋</b> ir įkelk to paties gabalo takelius atskirai: būgnus, bosą, gitarą, vokalą…<br>Grojant kiekvieną galėsi įjungti, išjungti ar patildyti. Sekcijos, loop\'ai ir sulėtinimas veikia visiems takeliams kartu.</div>'
       : '<div class="empty"><b>Sąrašas tuščias.</b><br><br>Spausk <b>＋</b> ir pridėk pirmą fill\'ą ar bitą:<br>pavadinimą, video iš telefono ir paterną.</div>';
     return;
   }
   box.innerHTML = list.map((i, idx) => {
-    const meta = [];
-    if (i.kind === 'song' && i.duration) meta.push(fmtShort(i.duration));
+    const meta = [], song = songKind(i.kind);
+    if (song && i.duration) meta.push(fmtShort(i.duration));
+    if (i.kind === 'multi' && i.tracks.length) meta.push(plural(i.tracks.length, 'takelis', 'takeliai', 'takelių'));
     meta.push(ago(i.lastPlayed));
     if (i.plays) meta.push(i.plays + '×');
-    if (i.kind === 'song') { if (i.loops.length > 1) meta.push(plural(i.loops.length, 'sekcija', 'sekcijos', 'sekcijų')); }
+    if (song) { if (i.loops.length > 1) meta.push(plural(i.loops.length, 'sekcija', 'sekcijos', 'sekcijų')); }
     else if (i.loops.length > 1) meta.push(plural(i.loops.length, 'loop\'as', 'loop\'ai', 'loop\'ų'));
     let th = '';
     if (i.hasVideo) th = i.thumb ? `<div class="thumb" style="background-image:url(${i.thumb})"></div>`
-      : (i.kind === 'song' ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
+      : (i.kind === 'multi' ? '<div class="thumb song">🎚️</div>' : i.kind === 'song' ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
     const mv = sortMode ? `<div class="mv">
         <button data-mv="top" ${idx === 0 ? 'disabled' : ''} aria-label="Į viršų">⤒</button>
         <button data-mv="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Aukštyn">▲</button>
@@ -586,7 +837,7 @@ async function renderList() {
 }
 // Gabalo sekcijų juostelė sąraše (spalvos pagal tipą)
 function strip(i) {
-  if (i.kind !== 'song' || i.loops.length < 2) return '';
+  if (!songKind(i.kind) || i.loops.length < 2) return '';
   const end = Math.max(...i.loops.map(L => L.b)) || 1;
   return '<div class="strip">' + i.loops.map(L =>
     `<span style="flex:${Math.max(0.001, (L.b - L.a) / end)};background:${secColor(L.name)}"></span>`).join('') + '</div>';
@@ -627,6 +878,7 @@ $('importFile').onchange = async e => {
     for (const it of data.items) {
       if (!it || !it.id || have.has(it.id)) continue;
       it.hasVideo = false; delete it.thumb; delete it.videoSize;
+      if (it.kind === 'multi') it.tracks = [];   // takelių failų kopijoje nėra
       await putItem(normalize(it)); n++;
     }
     toast('Atkurta įrašų: ' + n + ' (failus reikės pridėti iš naujo, loop\'ai ir sekcijos liks)');
@@ -645,18 +897,97 @@ function segVal(id) { const b = document.querySelector('#' + id + ' button.on');
 
 function setThumbBox(el, it) {
   el.style.backgroundImage = it && it.thumb ? `url(${it.thumb})` : '';
-  el.textContent = it && it.thumb ? '' : (it && it.kind === 'song' ? '🎵' : '🎬');
+  el.textContent = it && it.thumb ? '' : (it && songKind(it.kind) ? '🎵' : '🎬');
 }
+// Failas tinka groti? Jei telefonas nepateikė tipo, nustatom pagal plėtinį (kitaip Safari gali negroti)
+function mediaFile(f) {
+  if (!/^(audio|video)\//.test(f.type) && !MEDIA_EXT.test(f.name)) return null;
+  const TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff',
+    caf: 'audio/x-caf', flac: 'audio/flac', ogg: 'audio/ogg', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  return f.type ? f : new File([f], f.name, { type: TYPES[ext] || '' });
+}
+
+/* Takeliai (TEST): pavadinimas atspėjamas iš failo vardo, pvz. „Daina - Drums.wav“ → Būgnai */
+const STEMS = [
+  ['Būgnai', '🥁', /drum|būgn|bugn|perc|kick|snare/i],
+  ['Bosas', '🎸', /bass|\bbos/i],
+  ['Vokalas', '🎤', /vocal|vox|\bvoc|vokal|voice|dainav/i],
+  ['Gitara', '🎸', /guit|gtr|gitar/i],
+  ['Klavišiniai', '🎹', /key|piano|synth|klav|organ/i],
+  ['Kita', '🎵', /other|kita/i],
+  ['Metronomas', '⏱', /click|metro/i],
+];
+function stemName(file) {
+  const base = file.replace(/\.[^.]+$/, '');
+  for (const [n, , re] of STEMS) if (re.test(base)) return n;
+  return base.slice(0, 30);
+}
+function stemIcon(name) {
+  for (const [n, ic, re] of STEMS) if (name === n || re.test(name)) return ic;
+  return '🎵';
+}
+let editTracks = [], removedTracks = [];
+function renderEditTracks() {
+  $('fTracks').innerHTML = editTracks.map((t, i) => `
+    <div class="trow" data-i="${i}">
+      <span class="ti">${stemIcon(t.name)}</span>
+      <input type="text" value="${esc(t.name)}" maxlength="30" aria-label="Takelio pavadinimas">
+      <span class="ts">${t.file ? 'naujas, ' : ''}${size(t.size || 0)}</span>
+      <button aria-label="Pašalinti">✕</button>
+    </div>`).join('');
+  $('fAddTracks').textContent = editTracks.length ? '＋ Pridėti dar takelių' : '＋ Pridėti takelius';
+}
+$('fTracks').addEventListener('input', e => {
+  const r = e.target.closest('.trow'); if (!r || e.target.tagName !== 'INPUT') return;
+  editTracks[+r.dataset.i].name = e.target.value;
+  r.querySelector('.ti').textContent = stemIcon(e.target.value);
+});
+$('fTracks').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const [t] = editTracks.splice(+b.closest('.trow').dataset.i, 1);
+  if (!t.file) removedTracks.push(t.id);
+  renderEditTracks();
+});
+$('fAddTracks').onclick = () => $('fTrackFiles').click();
+$('fTrackFiles').onchange = e => {
+  const fs = [...e.target.files]; e.target.value = '';
+  let bad = 0;
+  const ok = [];
+  for (const f of fs) {
+    const file = mediaFile(f);
+    if (!file) { bad++; continue; }
+    ok.push(f);
+    editTracks.push({ id: uid(), name: stemName(f.name), fileName: f.name, size: f.size, type: file.type || '', vol: 1, on: true, file });
+  }
+  if (bad) toast(plural(bad, 'failas netinka', 'failai netinka', 'failų netinka') + '. Tinka mp3, m4a, wav, aif, flac.');
+  renderEditTracks();
+  // gabalo pavadinimas: bendra failų vardų pradžia, pvz. „Daina - Drums“, „Daina - Bass“ → „Daina“
+  if (!$('fTitle').value.trim() && ok.length) {
+    const names = ok.map(f => f.name.replace(/\.[^.]+$/, ''));
+    let p = names[0];
+    for (const n of names) while (p && !n.startsWith(p)) p = p.slice(0, -1);
+    p = p.replace(/[\s\-_.(\[]+$/, '');
+    if (names.length === 1) p = names[0];
+    if (p.length >= 3) $('fTitle').value = p;
+  }
+};
+
 function openEdit(it, ret) {
   editReturn = ret || 'list';
-  const kind = it ? it.kind : tab, song = kind === 'song';
+  const kind = it ? it.kind : tab, song = songKind(kind), multi = kind === 'multi';
   // naujas įrašas atsiduria sąrašo viršuje
   const minOrder = Math.min(0, ...items.filter(i => i.kind === kind).map(i => i.order || 0));
   editing = it ? { ...it } : { id: uid(), kind, order: minOrder - 1, title: '', link: '', pattern: '', notes: '',
     hasVideo: false, loops: [newLoop(song ? FULL_SONG : 'Loop 1')], cur: 0, mirror: false, loop: true,
-    plays: 0, lastPlayed: 0, created: Date.now() };
+    plays: 0, lastPlayed: 0, created: Date.now(), ...(multi ? { tracks: [] } : {}) };
   pendingVideo = null;
-  $('editTitle').textContent = it ? 'Redaguoti' : (song ? 'Naujas gabalas' : 'Naujas fill\'as ar bitas');
+  editTracks = multi ? (editing.tracks || []).map(t => ({ ...t })) : [];
+  removedTracks = [];
+  $('fFileField').classList.toggle('hidden', multi);
+  $('fTracksField').classList.toggle('hidden', !multi);
+  if (multi) renderEditTracks();
+  $('editTitle').textContent = it ? 'Redaguoti' : (multi ? 'Naujas kelių takelių gabalas' : song ? 'Naujas gabalas' : 'Naujas fill\'as ar bitas');
   $('fTitle').placeholder = song ? 'pvz. Gabalo pavadinimas' : 'pvz. Tom\'ų fill\'as 16-inės';
   $('fFileLbl').textContent = song ? 'Įrašas (garso ar video failas)' : 'Video (arba garso failas)';
   $('fLinkLbl').textContent = song ? 'Nuoroda (pvz. demo, Drive)' : 'Nuoroda (reelsas, YouTube)';
@@ -676,15 +1007,9 @@ $('fVideoBtn').onclick = () => $('fVideo').click();
 $('fVideo').onchange = e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   // Be „accept“ apribojimo, nes iPhone su juo kartais neleidžia pažymėti mp3. Tikrinam patys.
-  if (!/^(audio|video)\//.test(f.type) && !MEDIA_EXT.test(f.name)) {
-    toast('Šito failo groti negalima. Tinka mp3, m4a, wav, aac, mp4, mov.');
-    return;
-  }
-  // Jei telefonas nepateikė failo tipo, nustatom pagal plėtinį (kitaip Safari gali negroti)
-  const TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff',
-    caf: 'audio/x-caf', flac: 'audio/flac', ogg: 'audio/ogg', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
-  const ext = (f.name.split('.').pop() || '').toLowerCase();
-  pendingVideo = f.type ? f : new File([f], f.name, { type: TYPES[ext] || '' });
+  const file = mediaFile(f);
+  if (!file) { toast('Šito failo groti negalima. Tinka mp3, m4a, wav, aac, mp4, mov.'); return; }
+  pendingVideo = file;
   $('fVideoInfo').innerHTML = '<b>' + esc(f.name) + '</b>' + size(f.size) + ', bus išsaugotas';
   $('fThumb').classList.add('hidden');
   $('fVideoBtn').textContent = 'Pakeisti';
@@ -697,17 +1022,28 @@ $('saveBtn').onclick = async () => {
   it.link = $('fLink').value.trim();
   it.pattern = $('fPattern').value.replace(/\s+$/, '');
   it.notes = $('fNotes').value.trim();
+  const multi = it.kind === 'multi', newTracks = multi ? editTracks.filter(t => t.file) : [];
+  let removed = [];
   $('saveBtn').disabled = true;
-  $('saveBtn').textContent = newVideo ? 'Saugomas failas…' : 'Saugoma…';
+  $('saveBtn').textContent = newVideo || newTracks.length ? 'Saugomi failai…' : 'Saugoma…';
   try {
-    if (newVideo) {
+    if (multi) {
+      for (const t of newTracks) await putVideo(trackKey(it.id, t.id), t.file);
+      it.tracks = editTracks.map(({ file, ...t }) => ({ ...t, name: (t.name || '').trim() || 'Takelis' }));
+      it.hasVideo = it.tracks.length > 0;
+      it.videoSize = it.tracks.reduce((s, t) => s + (t.size || 0), 0);
+      if (newTracks.length || removedTracks.length) { it.peaksHi = null; delete it.peaks; }   // banga perskaičiuojama
+      removed = removedTracks;
+    } else if (newVideo) {
       await putVideo(it.id, newVideo);
       it.hasVideo = true; it.videoName = newVideo.name; it.videoSize = newVideo.size; it.videoType = newVideo.type || '';
       it.thumb = null; it.peaksHi = null; delete it.peaks; it.duration = 0;
       // Keičiant failą, seni loop'ai nebetinka. Jei failo nebuvo (pvz. atkurta iš kopijos), loop'us paliekam.
-      if (hadVideo) { it.loops = [newLoop(it.kind === 'song' ? FULL_SONG : 'Loop 1')]; it.cur = 0; }
+      if (hadVideo) { it.loops = [newLoop(songKind(it.kind) ? FULL_SONG : 'Loop 1')]; it.cur = 0; }
     }
     await putItem(it);
+    for (const id of removed) await delVideo(trackKey(it.id, id)).catch(() => {});
+    removedTracks = [];
   } catch (err) {
     toast(err && err.name === 'QuotaExceededError' ? 'Telefone nebeužtenka vietos šiam failui' : 'Nepavyko išsaugoti: ' + (err && err.name || 'klaida'));
     return;
@@ -719,9 +1055,11 @@ $('saveBtn').onclick = async () => {
   openPlayer(it, !!newVideo || editReturn === 'player');
 };
 $('delBtn').onclick = async () => {
-  if (!confirm('Ištrinti „' + editing.title + '“ kartu su failu?')) return;
+  if (!confirm('Ištrinti „' + editing.title + '“ kartu su ' + (editing.kind === 'multi' ? 'takeliais?' : 'failu?'))) return;
   dropSave(editing.id);
   await delItem(editing.id); await delVideo(editing.id);
+  for (const t of editing.tracks || []) await delVideo(trackKey(editing.id, t.id)).catch(() => {});
+  if (mix.sig.startsWith(editing.id + '|')) mix.unload();
   current = null; unloadVideo();
   show('list'); renderList(); toast('Ištrinta');
 };
@@ -733,10 +1071,151 @@ let zoom = localStorage.getItem('bl-zoom') === '1', viewLock = null;
 const MIN_LOOP = 0.1;
 const curLoop = () => current.loops[current.cur];
 const loopOn = () => !!current && current.loop !== false;
-const isSong = () => !!current && current.kind === 'song';
+const isSong = () => !!current && songKind(current.kind);
+
+/* ================= Kelių takelių grotuvas (TEST) =================
+   Elgiasi kaip <video> (currentTime, play, pause, playbackRate, įvykiai), todėl visas grotuvo kodas
+   (sekcijos, loop'ai, laiko juosta, įskaita) veikia be pakeitimų. Garsą maišo AudioWorklet (žr. mixerCode). */
+const trackKey = (id, tid) => id + ':' + tid;
+const trackSig = it => it.id + '|' + (it.tracks || []).map(t => t.id).join(',');
+const trackGain = t => t.on === false ? 0 : Math.pow(t.vol == null ? 1 : t.vol, 2);   // slankiklis „pagal ausį“
+function toI16(f) {
+  const n = f.length, o = new Int16Array(n);
+  for (let i = 0; i < n; i++) { const v = f[i] * 32767; o[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
+  return o;
+}
+class MixPlayer extends EventTarget {
+  constructor() {
+    super();
+    this.node = null; this.ready = null; this.dur = 0; this.sig = ''; this.ids = [];
+    this._paused = true; this._ended = false; this._rate = 1;
+    this.p = 0; this.pt = 0; this.seq = 0;   // paskutinė žinoma vieta ir jos konteksto laikas
+    this.loopFn = null; this.lastLoop = '';
+    this.readyState = 4; this.videoWidth = 0;
+  }
+  init() {
+    if (!this.ready) this.ready = (async () => {
+      const c = audioCtx();
+      if (!c.audioWorklet) throw new Error('Šis telefonas nepalaiko kelių takelių grojimo (reikia naujesnės iOS)');
+      const url = URL.createObjectURL(new Blob([$('mixerCode').textContent], { type: 'application/javascript' }));
+      await c.audioWorklet.addModule(url);
+      this.node = new AudioWorkletNode(c, 'droolp-mixer', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+      this.node.connect(c.destination);
+      this.node.port.onmessage = e => this.onmsg(e.data);
+    })().catch(e => { this.ready = null; throw e; });
+    return this.ready;
+  }
+  post(m, transfer) { if (this.node) this.node.port.postMessage(m, transfer || []); }
+  onmsg(m) {
+    if (m.seq !== this.seq) return;          // senas pranešimas (jau buvo šuolis ar pauzė)
+    if (m.type === 'pos') { this.p = m.pos; this.pt = m.t; }
+    else if (m.type === 'ended') {
+      this._paused = true; this._ended = true; this.p = this.dur;
+      this.dispatchEvent(new Event('pause')); this.dispatchEvent(new Event('ended'));
+    }
+  }
+  loopNow() { const L = this.loopFn && this.loopFn(); this.lastLoop = L ? L.join() : ''; return L; }
+  syncLoop() {
+    const L = this.loopFn && this.loopFn(), k = L ? L.join() : '';
+    if (k !== this.lastLoop) { this.lastLoop = k; this.post({ type: 'loop', loop: L }); }
+  }
+  get duration() { return this.dur; }
+  get paused() { return this._paused; }
+  get ended() { return this._ended; }
+  get currentTime() {
+    let t = this.p;
+    if (!this._paused && actx) t += Math.max(0, actx.currentTime - this.pt) * this._rate;
+    const L = this.loopFn && this.loopFn();
+    if (L && L[1] > L[0] && t >= L[1]) t = L[0] + (t - L[1]) % (L[1] - L[0]);
+    return Math.min(t, this.dur);
+  }
+  set currentTime(t) {
+    t = clamp(+t || 0, 0, this.dur);
+    this.p = t; this.pt = actx ? actx.currentTime : 0; this._ended = false;
+    this.post({ type: 'seek', pos: t, loop: this.loopNow(), seq: ++this.seq });
+    queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
+  }
+  get playbackRate() { return this._rate; }
+  set playbackRate(v) {
+    v = +v || 1; if (v === this._rate) return;
+    this.p = this.currentTime; this.pt = actx ? actx.currentTime : 0; this._rate = v;
+    this.post({ type: 'rate', v, seq: ++this.seq });
+  }
+  set defaultPlaybackRate(v) {}
+  play(at) {
+    if (!this.node || !this.dur) return Promise.resolve();
+    const c = audioCtx();
+    if (this._ended || this.p >= this.dur - 0.01) this.p = 0;
+    this._ended = false; this._paused = false;
+    this.pt = at || c.currentTime;
+    this.post({ type: 'play', at: at || 0, pos: this.p, loop: this.loopNow(), seq: ++this.seq });
+    this.dispatchEvent(new Event('play'));
+    return Promise.resolve();
+  }
+  pause() {
+    if (this._paused) return;
+    this.p = this.currentTime; this._paused = true;
+    this.post({ type: 'pause', seq: ++this.seq });
+    this.dispatchEvent(new Event('pause'));
+  }
+  setGains(tracks) {
+    this.post({ type: 'gains', g: this.ids.map(id => { const t = tracks.find(x => x.id === id); return t ? trackGain(t) : 0; }) });
+  }
+  unload() {
+    this.pause(); this.post({ type: 'clear' });
+    this.sig = ''; this.dur = 0; this.ids = []; this.p = 0;
+  }
+  /* Takelių failai iškoduojami (telefone tai užtrunka kelias sekundes) ir perduodami mikseriui */
+  async load(it, tok, progress) {
+    this.unload();
+    await this.init();
+    const c = actx, sr = c.sampleRate, list = it.tracks || [];
+    const out = [], ids = [], transfer = [];
+    let peaks = new Float32Array(0), len = 0, missing = 0;
+    const bad = [];
+    for (let k = 0; k < list.length; k++) {
+      const t = list[k];
+      progress(k + 1, list.length);
+      const blob = await getVideo(trackKey(it.id, t.id));
+      if (tok !== openTok) return null;
+      if (!blob) { missing++; continue; }
+      let audio;
+      try {
+        const ab = await blob.arrayBuffer();
+        audio = await new Promise((res, rej) => c.decodeAudioData(ab, res, rej));
+      } catch { bad.push(t.name); continue; }
+      if (tok !== openTok) return null;
+      const n = audio.length, ch0 = audio.getChannelData(0), ch1 = audio.numberOfChannels > 1 ? audio.getChannelData(1) : null;
+      // garso banga: visų takelių suma (kiekvieno takelio smailės sudedamos)
+      const bins = Math.ceil(n / sr * PEAKS_PER_SEC), bs = sr / PEAKS_PER_SEC;
+      if (peaks.length < bins) { const np = new Float32Array(bins); np.set(peaks); peaks = np; }
+      for (let b = 0; b < bins; b++) {
+        let m = 0; const j1 = Math.min(n, Math.floor((b + 1) * bs));
+        for (let j = Math.floor(b * bs); j < j1; j += 3) {
+          const v = Math.abs(ch0[j]); if (v > m) m = v;
+          if (ch1) { const w = Math.abs(ch1[j]); if (w > m) m = w; }
+        }
+        peaks[b] += m;
+      }
+      const L = toI16(ch0), R = ch1 ? toI16(ch1) : null;
+      out.push({ L, R, g: trackGain(t) }); ids.push(t.id);
+      transfer.push(L.buffer); if (R) transfer.push(R.buffer);
+      len = Math.max(len, n);
+    }
+    if (tok !== openTok) return null;
+    if (!out.length) throw new Error(bad.length ? 'nepavyko perskaityti failų' : 'nėra takelių failų');
+    this.post({ type: 'load', tracks: out }, transfer);
+    this.ids = ids; this.dur = len / sr; this.sig = trackSig(it);
+    this.p = 0; this._paused = true; this._ended = false;
+    return { peaks, missing, bad };
+  }
+}
+const mix = new MixPlayer();
+let M = video;                                 // dabartinis grotuvas: <video> arba mix
+mix.loopFn = () => (M === mix && current && loopOn()) ? [curLoop().a, curLoop().b] : null;
 
 function unloadVideo() {
-  video.pause(); cancelAnimationFrame(raf);
+  video.pause(); mix.pause(); cancelAnimationFrame(raf);
   video.removeAttribute('src'); video.load();
   if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
 }
@@ -750,10 +1229,18 @@ function setAudioMode(on) {
 }
 async function openPlayer(it, reload = true) {
   normalize(it);
-  const same = current && current.id === it.id && objUrl && !reload;
+  const multi = it.kind === 'multi';
+  if (multi) audioCtx();                     // garsas įjungiamas dar paspaudimo metu (iPhone to reikalauja)
+  const same = current && current.id === it.id && !reload && (multi ? mix.dur > 0 && mix.sig === trackSig(it) : !!objUrl);
   const tok = ++openTok;
+  cancelCount();
   current = it;
+  if (!same) { M.pause(); M = multi ? mix : video; }
+  if (!multi && mix.sig) mix.unload();       // atlaisvinam atmintį, kai grojamas paprastas įrašas
   const song = isSong();
+  $('mixer').classList.toggle('hidden', !multi);
+  $('novideoTxt').textContent = multi ? 'Šitam gabalui dar nėra takelių.' : 'Šitam įrašui dar nėra failo.';
+  $('pAddVideo').textContent = multi ? 'Pridėti takelius' : 'Pridėti failą';
   $('pTitle').textContent = it.title;
   $('pPattern').textContent = it.pattern || '';
   $('pNotes').textContent = it.notes || '';
@@ -762,12 +1249,13 @@ async function openPlayer(it, reload = true) {
   $('lblB').textContent = song ? 'Sekcijos pabaiga' : 'Loop\'o pabaiga';
   video.classList.toggle('mirror', !!it.mirror);
   $('mirrorBtn').classList.toggle('on', !!it.mirror);
-  cancelCount();
   updateCount();
   updateSongbar();
+  renderMixer();
   show('player');
   if (same) { renderLoops(); syncUI(); return; }
   unloadVideo();
+  if (multi) return openMulti(it, tok);
   let blob = null;
   try { blob = it.hasVideo ? await getVideo(it.id) : null; } catch { toast('Nepavyko atidaryti failo'); }
   if (tok !== openTok) return;               // spėjo atidaryti kitą įrašą
@@ -782,17 +1270,8 @@ async function openPlayer(it, reload = true) {
   video.src = objUrl;
   video.addEventListener('loadedmetadata', () => {
     if (tok !== openTok) return;
-    const d = video.duration;
     if (!video.videoWidth && !audioMode) setAudioMode(true);   // pvz. .m4a be „audio/“ tipo
-    if (Math.abs((it.duration || 0) - d) > 0.5) { it.duration = d; saveSoon(); }
-    it.loops.forEach(L => {
-      if (!(L.b > 0) || L.b > d) L.b = d;
-      L.a = clamp(L.a || 0, 0, Math.max(0, L.b - MIN_LOOP));
-    });
-    if (song) sortSections();
-    video.currentTime = loopOn() ? curLoop().a : 0;
-    applySpeed(curLoop().speed || 1);
-    renderLoops(); syncUI();
+    mediaReady(it, video.duration);
     if (audioMode && !it.peaksHi) {
       $('waveMsg').textContent = 'Ruošiama garso banga…';
       computePeaks(blob).then(p => {
@@ -802,13 +1281,78 @@ async function openPlayer(it, reload = true) {
     }
   }, { once: true });
 }
+// Įrašas paruoštas groti: sutvarkom loop'ų ribas pagal tikrą ilgį ir pastatom į pradžią
+function mediaReady(it, d) {
+  if (Math.abs((it.duration || 0) - d) > 0.5) { it.duration = d; saveSoon(); }
+  it.loops.forEach(L => {
+    if (!(L.b > 0) || L.b > d) L.b = d;
+    L.a = clamp(L.a || 0, 0, Math.max(0, L.b - MIN_LOOP));
+  });
+  if (isSong()) sortSections();
+  M.currentTime = loopOn() ? curLoop().a : 0;
+  applySpeed(curLoop().speed || 1);
+  renderLoops(); syncUI();
+}
+async function openMulti(it, tok) {
+  const has = it.tracks.length > 0;
+  $('stage').classList.toggle('hidden', !has);
+  $('controls').classList.toggle('hidden', !has);
+  $('novideo').classList.toggle('hidden', has);
+  if (!has) return;
+  setAudioMode(true);
+  if (mix.sig !== trackSig(it) || !mix.dur) {
+    $('waveMsg').textContent = 'Kraunami takeliai…';
+    renderLoops(); syncUI();
+    let r;
+    try {
+      r = await mix.load(it, tok, (k, n) => { if (tok === openTok) $('waveMsg').textContent = 'Kraunami takeliai… ' + k + ' iš ' + n; });
+    } catch (e) {
+      if (tok === openTok) $('waveMsg').textContent = 'Nepavyko paruošti takelių: ' + (e && e.message || 'klaida');
+      return;
+    }
+    if (!r || tok !== openTok) return;
+    if (!it.peaksHi) { it.peaksHi = encodePeaks(r.peaks); delete it.peaks; saveSoon(); }
+    if (r.bad.length) toast('Nepavyko perskaityti: ' + r.bad.join(', ') + '. Kiti takeliai groja.');
+    else if (r.missing) toast('Trūksta ' + plural(r.missing, 'takelio failo', 'takelių failų', 'takelių failų') + '. Pridėk per ✎.');
+  }
+  $('waveMsg').textContent = '';
+  mediaReady(it, mix.duration);
+}
+
+/* Mikseris: kiekvieną takelį galima įjungti / išjungti ir patildyti */
+function renderMixer() {
+  if (!current || current.kind !== 'multi') return;
+  const ts = current.tracks, anyOff = ts.some(t => t.on === false);
+  $('mixer').innerHTML = `<div class="mt"><span>Takeliai: bakstelk, kad įjungtum / išjungtum</span>${anyOff ? '<button data-all="1">Visi</button>' : ''}</div>` +
+    ts.map(t => `
+    <div class="mrow${t.on === false ? ' off' : ''}" data-t="${esc(t.id)}">
+      <button class="mtog">${stemIcon(t.name)} ${esc(t.name)}</button>
+      <input type="range" min="0" max="100" step="1" value="${Math.round((t.vol == null ? 1 : t.vol) * 100)}" aria-label="${esc(t.name)} garsumas">
+    </div>`).join('');
+}
+$('mixer').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !current) return;
+  if (b.dataset.all) current.tracks.forEach(t => { t.on = true; });
+  else {
+    const t = current.tracks.find(x => x.id === b.closest('.mrow').dataset.t); if (!t) return;
+    t.on = t.on === false;
+  }
+  mix.setGains(current.tracks); saveSoon(); renderMixer();
+});
+$('mixer').addEventListener('input', e => {
+  const r = e.target.closest('.mrow'); if (!r || !current) return;
+  const t = current.tracks.find(x => x.id === r.dataset.t); if (!t) return;
+  t.vol = +e.target.value / 100;
+  if (t.on === false && t.vol > 0) { t.on = true; r.classList.remove('off'); }   // pajudinus slankiklį takelis įsijungia
+  mix.setGains(current.tracks); saveSoon();
+});
 function updateCount() {
   $('pCount').textContent = current.plays ? 'Pagrota ' + current.plays + '× · ' + ago(current.lastPlayed) : '';
 }
 function applySpeed(v) {
   curLoop().speed = v;
-  video.playbackRate = v; video.defaultPlaybackRate = v;
-  if ('preservesPitch' in video) video.preservesPitch = true;
+  M.playbackRate = v; M.defaultPlaybackRate = v;
+  if ('preservesPitch' in M) M.preservesPitch = true;
   showSpeed(v);
 }
 function showSpeed(v) { seg('speedSeg', v); $('speedVal').textContent = Math.round(v * 100) + ' %'; }
@@ -834,15 +1378,18 @@ async function computePeaks(blob) {
   for (let c = 0; c < Math.min(2, audio.numberOfChannels); c++) chans.push(audio.getChannelData(c));
   const len = chans[0].length, N = Math.max(200, Math.ceil(audio.duration * PEAKS_PER_SEC)), step = len / N;
   const vals = new Float32Array(N);
-  let max = 0;
   for (let i = 0; i < N; i++) {
     let m = 0;
     const j0 = Math.floor(i * step), j1 = Math.min(len, Math.floor((i + 1) * step));
     for (let j = j0; j < j1; j += 2) for (const ch of chans) { const v = Math.abs(ch[j]); if (v > m) m = v; }
-    vals[i] = m; if (m > max) max = m;
+    vals[i] = m;
   }
-  let out = '';
-  for (let i = 0; i < N; i++) out += B64[Math.round(max ? vals[i] / max * 63 : 0)];
+  return encodePeaks(vals);
+}
+function encodePeaks(vals) {
+  let max = 0, out = '';
+  for (let i = 0; i < vals.length; i++) if (vals[i] > max) max = vals[i];
+  for (let i = 0; i < vals.length; i++) out += B64[Math.round(max ? vals[i] / max * 63 : 0)];
   return out;
 }
 const peakCache = new WeakMap();
@@ -859,7 +1406,7 @@ function peaksOf(it) {
 /* Kokią įrašo dalį rodo banga: visą arba (įjungus „Tik sekcija“) tik pasirinktą sekciją */
 let waveZoom = localStorage.getItem('bl-wavezoom') === '1';
 function waveRange() {
-  const d = video.duration || current.duration || 0;
+  const d = M.duration || current.duration || 0;
   if (waveZoom && isSong() && d) { const L = curLoop(); return { s: L.a, e: Math.max(L.b, L.a + MIN_LOOP) }; }
   return { s: 0, e: d };
 }
@@ -894,7 +1441,7 @@ function drawWave() {
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  const d = video.duration || current.duration || 0, P = peaksOf(current);
+  const d = M.duration || current.duration || 0, P = peaksOf(current);
   if (!d) return;
   const { s: vs, e: ve } = waveRange(), span = (ve - vs) || 1, zoomed = vs > 0.001 || ve < d - 0.001;
   const top = 18, mid = top + (h - top - 6) / 2, amp = (h - top - 6) / 2;
@@ -947,13 +1494,13 @@ window.addEventListener('resize', () => { drawWave(); });
   const box = $('waveBox');
   let down = false;
   function seekTo(e, select) {
-    const d = video.duration; if (!d) return;
+    const d = M.duration; if (!d) return;
     const r = box.getBoundingClientRect(), wr = waveRange(), t = wr.s + clamp((e.clientX - r.left) / r.width, 0, 1) * (wr.e - wr.s);
     if (select && isSong()) {
       const i = sectionAt(t);
       if (i !== current.cur) { current.cur = i; applySpeed(curLoop().speed || 1); saveSoon(); renderLoops(); }
     }
-    video.currentTime = t; syncUI();
+    M.currentTime = t; syncUI();
   }
   box.addEventListener('pointerdown', e => { down = true; box.setPointerCapture(e.pointerId); seekTo(e, true); });
   box.addEventListener('pointermove', e => { if (down) seekTo(e, false); });
@@ -986,8 +1533,8 @@ function renumberSections() {
   }
 }
 function addSection() {
-  const d = video.duration; if (!d) return;
-  const t = video.currentTime;
+  const d = M.duration; if (!d) return;
+  const t = M.currentTime;
   sortSections();
   const i = sectionAt(t), S = current.loops[i];
   if (t - S.a < 0.3 || S.b - t < 0.3) { toast('Čia jau yra sekcijos riba'); return; }
@@ -1027,13 +1574,13 @@ function selectLoop(i) {
   const L = curLoop();
   current.loop = true;
   applySpeed(L.speed || 1);
-  video.currentTime = L.a;
+  M.currentTime = L.a;
   saveSoon(); renderLoops(); syncUI();
 }
 function addLoop() {
   if (isSong()) return addSection();
-  const d = video.duration; if (!d) return;
-  const t = video.currentTime;
+  const d = M.duration; if (!d) return;
+  const t = M.currentTime;
   let a = t, b = Math.min(d, t + 4);
   if (b - a < 1) a = Math.max(0, b - 4);
   const n = current.loops.reduce((m, L) => Math.max(m, +(/^Loop (\d+)$/.exec(L.name) || [0, 0])[1]), 0) + 1;
@@ -1085,7 +1632,7 @@ $('shDelete').onclick = () => {
 
 /* ================= Laiko juosta ir priartinimas ================= */
 function calcView() {
-  const d = video.duration || 0;
+  const d = M.duration || 0;
   if (!zoom || !d) return { s: 0, e: d || 1 };
   const L = curLoop(), len = Math.max(L.b - L.a, MIN_LOOP), pad = Math.max(1.5, len * 0.6);
   return { s: Math.max(0, L.a - pad), e: Math.min(d, L.b + pad) };
@@ -1097,7 +1644,8 @@ function place(el, p) {
 }
 function syncUI() {
   if (!current) return;
-  const d = video.duration || 0, t = video.currentTime || 0;
+  if (M === mix) mix.syncLoop();             // mikseris pats suka loop'ą, tik reikia žinoti ribas
+  const d = M.duration || 0, t = M.currentTime || 0;
   const v = view(), span = (v.e - v.s) || 1;
   const pos = x => (x - v.s) / span * 100;
   const box = $('regions');
@@ -1128,7 +1676,7 @@ function syncUI() {
   $('tDur').textContent = zoom ? fmt(v.s) + '–' + fmt(v.e) : fmt(d);
   $('vA').textContent = fmt(L.a); $('vB').textContent = fmt(L.b);
   $('loopBtn').classList.toggle('on', loopOn());
-  const playing = !video.paused && !video.ended;
+  const playing = !M.paused && !M.ended;
   $('playBtn').textContent = counting ? '■' : (playing ? '❚❚' : '▶');
   $('bigplay').classList.toggle('hidden', playing || !!counting);
 }
@@ -1137,35 +1685,41 @@ $('zoomBtn').onclick = () => { zoom = !zoom; localStorage.setItem('bl-zoom', zoo
 function tick() {
   loopCheck();
   syncUI();
-  if (!video.paused) raf = requestAnimationFrame(tick);
+  if (!M.paused) raf = requestAnimationFrame(tick);
 }
 function loopCheck() {
   if (current) {
-    const L = curLoop(), t = video.currentTime;
+    const L = curLoop(), t = M.currentTime;
     if (loopOn()) {
-      // šiek tiek anksčiau (~1 kadras), kad nesimatytų B kadro „užstrigimo“
-      if (L.b > L.a && (t >= L.b - 0.02 || t < L.a - 0.25)) video.currentTime = L.a;
+      // šiek tiek anksčiau (~1 kadras), kad nesimatytų B kadro „užstrigimo“.
+      // Mikseris B→A persuka pats (tiksliai ir be spragos), čia tik grąžinam, jei atsidūrėm prieš A.
+      if (L.b > L.a && ((M !== mix && t >= L.b - 0.02) || t < L.a - 0.25)) M.currentTime = L.a;
     } else if (isSong()) {
       // grojant visą gabalą, pažymima sekcija, kurioje dabar esam (greitis nesikeičia)
       const i = sectionAt(t);
-      if (i !== current.cur) { current.cur = i; renderLoops(); showSpeed(video.playbackRate); }
+      if (i !== current.cur) { current.cur = i; renderLoops(); showSpeed(M.playbackRate); }
     }
   }
 }
-video.addEventListener('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); syncUI(); });
-video.addEventListener('pause', syncUI);
-video.addEventListener('seeked', syncUI);
-video.addEventListener('ended', () => {
-  if (loopOn()) { video.currentTime = curLoop().a; video.play().catch(() => {}); }
-  else syncUI();
-});
+// Tie patys įvykiai ir video, ir mikseriui (reaguojam tik į tą, kuris dabar naudojamas)
+for (const el of [video, mix]) {
+  const on = (ev, fn) => el.addEventListener(ev, e => { if (e.target === M) fn(e); });
+  on('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); syncUI(); });
+  on('pause', syncUI);
+  on('seeked', syncUI);
+  on('ended', () => {
+    if (loopOn()) { M.currentTime = curLoop().a; M.play().catch(() => {}); }
+    else syncUI();
+  });
+}
 video.addEventListener('ratechange', () => {
   // iOS kartais nuresetina greitį po seek'o
   const want = curLoop && current ? (curLoop().speed || 1) : 1;
-  if (current && loopOn() && video.playbackRate === 1 && Math.abs(1 - want) > 0.001) video.playbackRate = want;
+  if (M === video && current && loopOn() && video.playbackRate === 1 && Math.abs(1 - want) > 0.001) video.playbackRate = want;
 });
 // Viršelis sąrašui: pirmą kartą grojant paimam kadrą automatiškai
 video.addEventListener('timeupdate', () => {
+  if (M !== video) return;
   if (!video.paused) loopCheck();            // atsarginis tikrinimas, jei kadrų atnaujinimas sulėtėja
   if (current && !audioMode && !current.thumb && !video.paused && video.readyState >= 3 && video.currentTime > 0.3) {
     const t = grabFrame(); if (t) { current.thumb = t; saveSoon(); }
@@ -1185,18 +1739,18 @@ function grabFrame() {
 
 function togglePlay() {
   if (counting) { cancelCount(); return; }
-  if (video.paused) {
+  if (M.paused) {
     keepAwake(true);
     if (current.countIn) { startCountIn(); return; }
     const L = curLoop();
-    if (loopOn() && (video.currentTime >= L.b - 0.05 || video.currentTime < L.a)) video.currentTime = L.a;
-    video.play().catch(() => {});
+    if (loopOn() && (M.currentTime >= L.b - 0.05 || M.currentTime < L.a)) M.currentTime = L.a;
+    M.play().catch(() => {});
     keepAwake(true);                         // jei pirmą kartą nepavyko, bandom per paspaudimą
-  } else video.pause();
+  } else M.pause();
 }
 $('playBtn').onclick = togglePlay;
 $('stage').onclick = () => { if (!audioMode) togglePlay(); };
-$('toA').onclick = () => { video.currentTime = loopOn() ? curLoop().a : 0; syncUI(); };
+$('toA').onclick = () => { M.currentTime = loopOn() ? curLoop().a : 0; syncUI(); };
 $('loopBtn').onclick = () => {
   current.loop = !loopOn();
   if (loopOn()) applySpeed(curLoop().speed || 1);
@@ -1212,15 +1766,15 @@ $('coverBtn').onclick = () => {
   if (t) { current.thumb = t; saveSoon(); toast('Viršelis: šis kadras'); } else toast('Palauk, kol video užsikraus');
 };
 $('linkBtn').onclick = () => { if (current.link) window.open(current.link, '_blank'); };
-$('pBack').onclick = async () => { cancelCount(); video.pause(); await flushSave(); show('list'); renderList(); };
-$('pEdit').onclick = async () => { cancelCount(); video.pause(); await flushSave(); openEdit(current, 'player'); };
+$('pBack').onclick = async () => { cancelCount(); M.pause(); await flushSave(); show('list'); renderList(); };
+$('pEdit').onclick = async () => { cancelCount(); M.pause(); await flushSave(); openEdit(current, 'player'); };
 $('pAddVideo').onclick = () => openEdit(current, 'player');
 
 /* A arba B nustatymas.
    Fill'ams: perkėlus už kito galo, kitas galas pasislenka kartu (ilgis išlieka).
    Gabalams: sekcijos ribos susietos su kaimynėmis (pastūmus pradžią, ankstesnė sekcija baigiasi ten pat). */
 function setAB(which, v) {
-  const d = video.duration || 0; if (!d) return;
+  const d = M.duration || 0; if (!d) return;
   const L = curLoop();
   if (isSong()) {
     const i = current.cur, prev = current.loops[i - 1], next = current.loops[i + 1];
@@ -1248,11 +1802,11 @@ function setAB(which, v) {
 }
 document.querySelector('.ab').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.set) { setAB(b.dataset.set, video.currentTime); return; }
+  if (b.dataset.set) { setAB(b.dataset.set, M.currentTime); return; }
   const which = b.dataset.ab, L = curLoop();
   setAB(which, (which === 'A' ? L.a : L.b) + (+b.dataset.d));
   // pastūmus ribą, parodom tą kadrą
-  if (video.paused) video.currentTime = which === 'A' ? L.a : Math.max(L.a, L.b - 0.05);
+  if (M.paused) M.currentTime = which === 'A' ? L.a : Math.max(L.a, L.b - 0.05);
 });
 
 /* Laiko juosta: tempk A/B rankenėles arba bakstelk, kad peršoktum */
@@ -1261,7 +1815,7 @@ document.querySelector('.ab').addEventListener('click', e => {
   let drag = null;
   const toTime = x => { const r = tl.getBoundingClientRect(), v = view(); return v.s + clamp((x - r.left) / r.width, 0, 1) * (v.e - v.s); };
   tl.addEventListener('pointerdown', e => {
-    if (!video.duration) return;
+    if (!M.duration) return;
     viewLock = calcView();                   // kol tempiama, juosta nejuda
     const r = tl.getBoundingClientRect(), v = viewLock, L = curLoop();
     const xOf = t => r.left + (t - v.s) / (v.e - v.s) * r.width;
@@ -1274,8 +1828,8 @@ document.querySelector('.ab').addEventListener('click', e => {
   function move(e) {
     if (!drag) return;
     const t = toTime(e.clientX);
-    if (drag === 'seek') { video.currentTime = t; syncUI(); }
-    else { setAB(drag, t); if (video.paused) video.currentTime = drag === 'A' ? curLoop().a : curLoop().b; }
+    if (drag === 'seek') { M.currentTime = t; syncUI(); }
+    else { setAB(drag, t); if (M.paused) M.currentTime = drag === 'A' ? curLoop().a : curLoop().b; }
   }
   tl.addEventListener('pointermove', move);
   const end = () => { drag = null; viewLock = null; syncUI(); };
@@ -1365,8 +1919,8 @@ function showCount(n, first) {
 }
 function startCountIn() {
   const L = curLoop();
-  if (loopOn()) video.currentTime = L.a;
-  const beats = current.countBeats || 4, rate = video.playbackRate || 1;
+  if (loopOn()) M.currentTime = L.a;
+  const beats = current.countBeats || 4, rate = M.playbackRate || 1;
   const iv = 60 / ((current.bpm || 120) * rate);        // sulėtinus, įskaita irgi lėtesnė
   const c = audioCtx(), lead = 0.15, t0 = c.currentTime + lead;
   const nodes = [], timers = [];
@@ -1374,16 +1928,23 @@ function startCountIn() {
     nodes.push(click(t0 + i * iv, i === 0));
     timers.push(setTimeout(() => showCount(i + 1, i === 0), (lead + i * iv) * 1000));
   }
-  // video paleidžiamas truputį anksčiau, nes iPhone jam reikia kelių dešimčių ms
-  timers.push(setTimeout(() => {
-    counting = null; $('countBig').classList.add('hidden');
-    video.play().catch(() => {}); syncUI();
-  }, Math.max(0, (lead + beats * iv) * 1000 - 40)));
+  if (M === mix) {
+    // mikseris pradeda groti tiksliai po paskutinio dūžio (tuo pačiu garso laikrodžiu)
+    mix.play(t0 + beats * iv);
+    timers.push(setTimeout(() => { counting = null; $('countBig').classList.add('hidden'); syncUI(); }, (lead + beats * iv) * 1000));
+  } else {
+    // video paleidžiamas truputį anksčiau, nes iPhone jam reikia kelių dešimčių ms
+    timers.push(setTimeout(() => {
+      counting = null; $('countBig').classList.add('hidden');
+      video.play().catch(() => {}); syncUI();
+    }, Math.max(0, (lead + beats * iv) * 1000 - 40)));
+  }
   counting = { nodes, timers };
   syncUI();
 }
 function cancelCount() {
   if (!counting) return;
+  if (M === mix) mix.pause();                // atšaukiam suplanuotą pradžią
   counting.timers.forEach(clearTimeout);
   counting.nodes.forEach(n => { try { n.o.stop(); } catch {} try { n.g.disconnect(); } catch {} });
   counting = null;
@@ -1396,7 +1957,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v5';
+const APP_VERSION = 'v6';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
