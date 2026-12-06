@@ -2298,8 +2298,8 @@ function cancelCount() {
    Dūžiai planuojami Web Audio laikrodžiu ~0.12 s į priekį (tikslu, net jei ekranas stringa).
    🧲 Išj. (arba nėra analizės): metronomas nesusietas su įrašu (v8.2) – paspaudus pradeda nuo „1“ ir tiksi
    savo ritmu, kol išjungi. Tempas – iš nustatymų, sulėtinus gabalą sulėtėja ir metronomas.
-   🧲 Dūžiai / Taktai (v10): clickas seka gabalo dūžius iš ritmo analizės – kiekvieną dūžį („1“ kitokiu garsu)
-   arba tik takto „1“. Tiksi tik kai gabalas groja; seka sulėtinimą ir loop'o persisukimą. */
+   🧲 Dūžiai / Taktai (v10): clickas seka gabalo dūžius iš ritmo analizės – kiekvieną dūžį, takto „1“ kitokiu garsu
+   (v10.2: ir „Taktai“ režime visi dūžiai, ne tik „1“). Tiksi tik kai gabalas groja; seka sulėtinimą ir loop'o persisukimą. */
 let metro = null;
 const metroIv = () => 60 / ((current && current.bpm || 120) * (M.playbackRate || 1));
 const metroMeter = () => { const b = current && current.countBeats || 4; return b === 8 ? 4 : b; };
@@ -2398,12 +2398,11 @@ function metroTickSync(S, now, horizon) {
     // 30 ms tolerancija: dūžis ties pat loop'o / grojimo pradžia (truputį prieš ją) irgi suskamba
     for (let i = lowerBound(bs, a - 0.03); i < bs.length && bs[i] < b; i++) {
       const down = ((i - S.down) % S.m + S.m) % S.m === 0;
-      if (S.bar && !down) continue;             // „Taktai“ – tik takto „1“
       const t = Math.max(t0 + (bs[i] - a) / r, now), prev = metro.done.get(i);
       if (t0 + (bs[i] - a) / r < now - 0.03) continue;
       if (prev !== undefined && Math.abs(prev - t) < 0.08) continue;   // jau suplanuotas
       metro.done.set(i, t);
-      const nx = bs[Math.min(bs.length - 1, i + (S.bar ? S.m : 1))], iv = Math.max(0.15, (nx - bs[i]) / r);
+      const nx = bs[Math.min(bs.length - 1, i + 1)], iv = Math.max(0.15, (nx - bs[i]) / r);
       metroBeat(t, down, iv, now);
     }
   }
@@ -2656,7 +2655,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.1';
+const APP_VERSION = 'v10.2';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
