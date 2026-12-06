@@ -43,7 +43,10 @@
   .tabs button { flex: 1; background: transparent; padding: 9px 4px; font-size: 15px; color: var(--dim); }
   .tabs button.on { background: var(--panel2); color: var(--text); font-weight: 600; }
   /* KV tab'e – Kosminio Vandens kaukolė su bangomis; spalva kaip užrašų (pasirinkus balta, kitaip pilka) */
-  .tabs button[data-f="song"] { display: flex; align-items: center; justify-content: center; padding-top: 6px; padding-bottom: 6px; }
+  .tabs button[data-f="lesson"], .tabs button[data-f="song"] { display: flex; align-items: center; justify-content: center; padding-top: 6px; padding-bottom: 6px; }
+  /* BYTAI: būgnas su play ir sukryžiuotomis lazdelėmis (v7.6) */
+  .bytai-logo { display: block; width: 72px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .bytai-logo .f { fill: currentColor; stroke: none; }
   .kv-logo { display: block; width: 72px; height: 26px; background: currentColor;
     -webkit-mask: url(kv-logo.png) center / contain no-repeat; mask: url(kv-logo.png) center / contain no-repeat; }
   .list { display: flex; flex-direction: column; gap: 8px; }
@@ -236,7 +239,10 @@
     <button class="icon-btn primary" id="addBtn" aria-label="Naujas">＋</button>
   </header>
   <div class="tabs" id="tabs">
-    <button data-f="lesson">BYTAI</button>
+    <button data-f="lesson" aria-label="BYTAI"><svg class="bytai-logo" viewBox="0 0 72 26" aria-hidden="true">
+      <path d="M22 4 45 12.6M50 4 27 12.6"/><circle class="f" cx="21.6" cy="3.8" r="1.8"/><circle class="f" cx="50.4" cy="3.8" r="1.8"/>
+      <ellipse cx="36" cy="12" rx="13" ry="3.4"/><path d="M23 12v8.2c0 2 5.8 3.6 13 3.6s13-1.6 13-3.6V12"/>
+      <path class="f" d="M33.2 15.2 40 18.6 33.2 22z"/></svg></button>
     <button data-f="song" aria-label="KV"><span class="kv-logo"></span></button>
     <button data-f="pmr">PMR</button>
   </div>
@@ -2078,7 +2084,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v7.5';
+const APP_VERSION = 'v7.6';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
