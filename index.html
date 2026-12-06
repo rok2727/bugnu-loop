@@ -882,11 +882,17 @@ const newLoop = (name, a = 0, b = 0, speed = 1) => ({ id: uid(), name, a, b, spe
 const FULL_SONG = 'Visa daina';
 /* Įrašų rūšys: lesson = BYTAI (fill'ai, bitai: vienas failas), song = KV (Kosminio Vandens gabalai),
    pmr = PMR (gabalai su Pauliumi ir Maksimu). KV ir PMR veikia vienodai.
-   KV gabalas turi takelių sąrašą (tracks): vienas failas groja per iPhone grotuvą (kaip KV iki v7, tinka ir video),
-   du ir daugiau – per mikserį (galima įjungti / išjungti, reguliuoti garsumą). */
+   KV gabalas turi takelių sąrašą (tracks). Nuo v9.1 visi garso gabalai (ir vieno failo) groja per mikserį:
+   loop'as persisuka be tarpo ir tiksliai (iPhone grotuvas kiekvieną kartą „peršoka“ ir pirmas smūgis dingsta).
+   Per iPhone grotuvą (<video>) groja tik video failai. Mikserio skydelis (įjungti / išjungti) rodomas, kai takelių 2+. */
 const KINDS = ['lesson', 'song', 'pmr'];
 const songKind = k => k === 'song' || k === 'pmr';
-const useMix = it => !!it && songKind(it.kind) && (it.tracks || []).length > 1;
+const AUDIO_EXT = /\.(mp3|m4a|aac|wav|aiff?|flac|ogg|opus|caf)$/i;
+const isAudioTrack = t => /^audio\//.test(t.type || '') || (!/^video\//.test(t.type || '') && AUDIO_EXT.test(t.fileName || ''));
+const multiTracks = it => !!it && songKind(it.kind) && (it.tracks || []).length > 1;
+const noMix = new Set();                      // gabalai, kurių mikseris neparuošė – groja per <video>
+const useMix = it => !!it && !noMix.has(it.id) && (multiTracks(it) ||
+  (songKind(it.kind) && (it.tracks || []).length === 1 && isAudioTrack(it.tracks[0])));
 // Failo raktas saugykloje: seno KV gabalo failas liko po įrašo id, nauji takeliai – „id:takelio id“
 const blobKey = (it, t) => t.key || it.id + ':' + t.id;
 const migrated = new WeakSet();
@@ -1015,12 +1021,12 @@ async function renderList() {
   box.innerHTML = list.map((i, idx) => {
     const meta = [], song = songKind(i.kind);
     if (song && i.duration) meta.push(fmtShort(i.duration));
-    if (useMix(i)) meta.push(plural(i.tracks.length, 'takelis', 'takeliai', 'takelių'));
+    if (multiTracks(i)) meta.push(plural(i.tracks.length, 'takelis', 'takeliai', 'takelių'));
     if (song) { if (i.loops.length > 1) meta.push(plural(i.loops.length, 'sekcija', 'sekcijos', 'sekcijų')); }
     else if (i.loops.length > 1) meta.push(plural(i.loops.length, 'loop\'as', 'loop\'ai', 'loop\'ų'));
     let th = '';
     if (i.hasVideo) th = i.thumb ? `<div class="thumb" style="background-image:url(${i.thumb})"></div>`
-      : (useMix(i) ? '<div class="thumb song">🎚️</div>' : song ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
+      : (multiTracks(i) ? '<div class="thumb song">🎚️</div>' : song ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
     const mv = sortMode ? `<div class="mv">
         <button data-mv="top" ${idx === 0 ? 'disabled' : ''} aria-label="Į viršų">⤒</button>
         <button data-mv="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Aukštyn">▲</button>
@@ -1260,7 +1266,7 @@ $('saveBtn').onclick = async () => {
   openPlayer(it, !!newVideo || editReturn === 'player');
 };
 $('delBtn').onclick = async () => {
-  if (!confirm('Ištrinti „' + editing.title + '“ kartu su ' + (useMix(editing) ? 'takeliais?' : 'failu?'))) return;
+  if (!confirm('Ištrinti „' + editing.title + '“ kartu su ' + (multiTracks(editing) ? 'takeliais?' : 'failu?'))) return;
   dropSave(editing.id);
   await delItem(editing.id); await delVideo(editing.id);
   for (const t of editing.tracks || []) await delVideo(blobKey(editing, t)).catch(() => {});
@@ -1443,7 +1449,7 @@ async function openPlayer(it, reload = true) {
   if (!same) { M.pause(); M = multi ? mix : video; }
   if (!multi && mix.sig) mix.unload();       // atlaisvinam atmintį, kai grojamas paprastas įrašas
   const song = isSong();
-  $('mixer').classList.toggle('hidden', !multi);
+  $('mixer').classList.toggle('hidden', !multiTracks(it));
   $('novideoTxt').textContent = song ? 'Šitam gabalui dar nėra įrašo.' : 'Šitam įrašui dar nėra failo.';
   $('pAddVideo').textContent = song ? 'Pridėti įrašą ar takelius' : 'Pridėti failą';
   $('pTitle').textContent = it.title;
@@ -1511,13 +1517,16 @@ async function openMulti(it, tok) {
   if (!has) return;
   setAudioMode(true);
   if (mix.sig !== trackSig(it) || !mix.dur) {
-    $('waveMsg').textContent = 'Kraunami takeliai…';
+    $('waveMsg').textContent = multiTracks(it) ? 'Kraunami takeliai…' : 'Kraunamas įrašas…';
     renderLoops(); syncUI();
     let r;
     try {
-      r = await mix.load(it, tok, (k, n) => { if (tok === openTok) $('waveMsg').textContent = 'Kraunami takeliai… ' + k + ' iš ' + n; });
+      r = await mix.load(it, tok, (k, n) => { if (tok === openTok && n > 1) $('waveMsg').textContent = 'Kraunami takeliai… ' + k + ' iš ' + n; });
     } catch (e) {
-      if (tok === openTok) $('waveMsg').textContent = 'Nepavyko paruošti takelių: ' + (e && e.message || 'klaida');
+      if (tok !== openTok) return;
+      // vienas failas: jei mikseris nepavyko (pvz. sena iOS), grojam per iPhone grotuvą kaip anksčiau
+      if (!multiTracks(it)) { noMix.add(it.id); return openPlayer(it, true); }
+      $('waveMsg').textContent = 'Nepavyko paruošti takelių: ' + (e && e.message || 'klaida');
       return;
     }
     if (!r || tok !== openTok) return;
@@ -1532,7 +1541,7 @@ async function openMulti(it, tok) {
 
 /* Mikseris: kiekvieną takelį galima įjungti / išjungti ir patildyti */
 function renderMixer() {
-  if (!useMix(current)) return;
+  if (!multiTracks(current)) return;
   const ts = current.tracks, anyOff = ts.some(t => t.on === false);
   $('mixer').innerHTML = `<div class="mt"><span>Takeliai: bakstelk, kad įjungtum / išjungtum</span>${anyOff ? '<button data-all="1">Visi</button>' : ''}</div>` +
     ts.map(t => `
@@ -2477,7 +2486,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v9';
+const APP_VERSION = 'v9.1';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
