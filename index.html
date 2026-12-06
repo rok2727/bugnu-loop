@@ -168,6 +168,18 @@
   .sheet button { padding: 15px; font-size: 16px; }
   .sheet button.danger { background: var(--panel2); }
   .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 4px; }
+  .songbar { display: flex; gap: 6px; margin: 8px 14px 0; }
+  .songbar button { flex: 1; font-size: 13px; padding: 9px 4px; white-space: nowrap; }
+  .songbar button.on { background: var(--blue); color: #001428; font-weight: 600; }
+  .count-big { position: absolute; inset: 0; display: grid; place-items: center; font-size: 110px; font-weight: 800; color: #fff;
+    background: rgba(0,0,0,.5); pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
+  .count-big.first { color: var(--accent); }
+  .bpm-row { display: flex; gap: 6px; align-items: center; }
+  .bpm-row button { flex: 1; padding: 14px 0; }
+  .bpm-row .bpm { flex: 1.4; text-align: center; font-size: 34px; font-weight: 700; }
+  #tapBtn { padding: 20px; font-size: 17px; }
+  #tapBtn.hit { background: var(--blue); color: #001428; }
+  .sheet .hint { text-align: center; color: var(--dim); font-size: 12px; }
   .presets button { padding: 12px 2px; font-size: 14px; }
 
   .toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 24px); transform: translateX(-50%);
@@ -236,6 +248,7 @@
       <div class="wave-msg" id="waveMsg"></div>
     </div>
     <div class="bigplay" id="bigplay"><span>▶</span></div>
+    <div class="count-big hidden" id="countBig"></div>
   </div>
   <div class="novideo hidden" id="novideo">
     Šitam įrašui dar nėra failo.<br><br>
@@ -248,6 +261,11 @@
   </div>
   <div id="controls">
     <div class="loops" id="loops"></div>
+    <div class="songbar hidden" id="songbar">
+      <button id="waveZoomBtn">🔍 Tik sekcija</button>
+      <button id="countBtn">🥁 Įskaita</button>
+      <button id="tempoBtn">♩ 120 · 4</button>
+    </div>
     <div class="timeline" id="timeline">
       <div class="track"></div>
       <div id="regions"></div>
@@ -305,6 +323,23 @@
     <button id="shRename">Pervadinti</button>
     <button id="shDelete" class="danger">Ištrinti</button>
     <button id="shCancel">Atšaukti</button>
+  </div>
+</div>
+
+<!-- Įskaitos tempas -->
+<div class="sheet-bg hidden" id="tempoSheet">
+  <div class="sheet">
+    <div class="sheet-t">Įskaitos tempas (BPM)</div>
+    <div class="bpm-row">
+      <button data-bpm="-5">−5</button><button data-bpm="-1">−1</button>
+      <div class="bpm mono" id="bpmVal">120</div>
+      <button data-bpm="1">+1</button><button data-bpm="5">+5</button>
+    </div>
+    <button id="tapBtn">Tap tempo: bakstelk į taktą</button>
+    <div class="sheet-t">Kiek dūžių prieš pradedant</div>
+    <div class="seg" id="beatsSeg"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="8">8</button></div>
+    <div class="hint">Sulėtinus gabalą, įskaita irgi sulėtėja.</div>
+    <button id="tempoDone" class="primary">Gerai</button>
   </div>
 </div>
 
@@ -668,7 +703,7 @@ $('saveBtn').onclick = async () => {
     if (newVideo) {
       await putVideo(it.id, newVideo);
       it.hasVideo = true; it.videoName = newVideo.name; it.videoSize = newVideo.size; it.videoType = newVideo.type || '';
-      it.thumb = null; it.peaks = null; it.duration = 0;
+      it.thumb = null; it.peaksHi = null; delete it.peaks; it.duration = 0;
       // Keičiant failą, seni loop'ai nebetinka. Jei failo nebuvo (pvz. atkurta iš kopijos), loop'us paliekam.
       if (hadVideo) { it.loops = [newLoop(it.kind === 'song' ? FULL_SONG : 'Loop 1')]; it.cur = 0; }
     }
@@ -707,6 +742,7 @@ function unloadVideo() {
 }
 function setAudioMode(on) {
   audioMode = on;
+  setTimeout(updateSongbar);
   $('stage').classList.toggle('audio', on);
   $('waveBox').classList.toggle('hidden', !on);
   $('mirrorBtn').classList.toggle('hidden', on);
@@ -726,7 +762,9 @@ async function openPlayer(it, reload = true) {
   $('lblB').textContent = song ? 'Sekcijos pabaiga' : 'Loop\'o pabaiga';
   video.classList.toggle('mirror', !!it.mirror);
   $('mirrorBtn').classList.toggle('on', !!it.mirror);
+  cancelCount();
   updateCount();
+  updateSongbar();
   show('player');
   if (same) { renderLoops(); syncUI(); return; }
   unloadVideo();
@@ -755,11 +793,11 @@ async function openPlayer(it, reload = true) {
     video.currentTime = loopOn() ? curLoop().a : 0;
     applySpeed(curLoop().speed || 1);
     renderLoops(); syncUI();
-    if (audioMode && !it.peaks) {
+    if (audioMode && !it.peaksHi) {
       $('waveMsg').textContent = 'Ruošiama garso banga…';
       computePeaks(blob).then(p => {
         if (tok !== openTok) return;
-        it.peaks = p; saveSoon(); $('waveMsg').textContent = ''; drawWave();
+        it.peaksHi = p; delete it.peaks; saveSoon(); $('waveMsg').textContent = ''; drawWave();
       }).catch(() => { if (tok === openTok) $('waveMsg').textContent = 'Garso bangos parodyti nepavyko, bet groti galima.'; });
     }
   }, { once: true });
@@ -776,7 +814,10 @@ function applySpeed(v) {
 function showSpeed(v) { seg('speedSeg', v); $('speedVal').textContent = Math.round(v * 100) + ' %'; }
 
 /* ================= Garso banga (grupės gabalams) ================= */
-async function computePeaks(blob, N = 800) {
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64I = (() => { const t = new Uint8Array(128); for (let i = 0; i < 64; i++) t[B64.charCodeAt(i)] = i; return t; })();
+const PEAKS_PER_SEC = 40;   // pakankamai tiksliai, kad priartinus sekciją matytųsi atskiri dūžiai
+async function computePeaks(blob) {
   const buf = await blob.arrayBuffer();
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   let audio = null, lastErr;
@@ -791,16 +832,38 @@ async function computePeaks(blob, N = 800) {
   if (!audio) throw lastErr || new Error('decode');
   const chans = [];
   for (let c = 0; c < Math.min(2, audio.numberOfChannels); c++) chans.push(audio.getChannelData(c));
-  const len = chans[0].length, step = Math.max(1, Math.floor(len / N)), out = new Array(N).fill(0);
+  const len = chans[0].length, N = Math.max(200, Math.ceil(audio.duration * PEAKS_PER_SEC)), step = len / N;
+  const vals = new Float32Array(N);
   let max = 0;
   for (let i = 0; i < N; i++) {
     let m = 0;
-    const end = Math.min(len, (i + 1) * step);
-    for (let j = i * step; j < end; j += 4) for (const ch of chans) { const v = Math.abs(ch[j]); if (v > m) m = v; }
-    out[i] = m; if (m > max) max = m;
+    const j0 = Math.floor(i * step), j1 = Math.min(len, Math.floor((i + 1) * step));
+    for (let j = j0; j < j1; j += 2) for (const ch of chans) { const v = Math.abs(ch[j]); if (v > m) m = v; }
+    vals[i] = m; if (m > max) max = m;
   }
-  return out.map(v => Math.round(max ? v / max * 100 : 0));
+  let out = '';
+  for (let i = 0; i < N; i++) out += B64[Math.round(max ? vals[i] / max * 63 : 0)];
+  return out;
 }
+const peakCache = new WeakMap();
+function peaksOf(it) {
+  if (!it.peaksHi) return null;
+  let c = peakCache.get(it);
+  if (!c || c.src !== it.peaksHi) {
+    const a = new Uint8Array(it.peaksHi.length);
+    for (let i = 0; i < a.length; i++) a[i] = B64I[it.peaksHi.charCodeAt(i)];
+    c = { src: it.peaksHi, a }; peakCache.set(it, c);
+  }
+  return c.a;
+}
+/* Kokią įrašo dalį rodo banga: visą arba (įjungus „Tik sekcija“) tik pasirinktą sekciją */
+let waveZoom = localStorage.getItem('bl-wavezoom') === '1';
+function waveRange() {
+  const d = video.duration || current.duration || 0;
+  if (waveZoom && isSong() && d) { const L = curLoop(); return { s: L.a, e: Math.max(L.b, L.a + MIN_LOOP) }; }
+  return { s: 0, e: d };
+}
+
 /* Sekcijų spalvos pagal tipą (atpažįstama ir lietuviškai: posmas, priedainis…) */
 const SECTION_TYPES = [
   ['#a78bfa', ['pre-chorus', 'prechorus', 'pre chorus', 'prieš priedainį']],
@@ -831,13 +894,15 @@ function drawWave() {
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  const d = video.duration || current.duration || 0, P = current.peaks;
+  const d = video.duration || current.duration || 0, P = peaksOf(current);
   if (!d) return;
+  const { s: vs, e: ve } = waveRange(), span = (ve - vs) || 1, zoomed = vs > 0.001 || ve < d - 0.001;
   const top = 18, mid = top + (h - top - 6) / 2, amp = (h - top - 6) / 2;
-  const L = curLoop(), xOf = t => t / d * w;
+  const L = curLoop(), xOf = t => (t - vs) / span * w;
   const song = isSong(), ls = current.loops;
   // fonas: gabale kiekviena sekcija savo spalva, pasirinkta ryškesnė
   if (song) ls.forEach((S, i) => {
+    if (S.b <= vs || S.a >= ve) return;
     g.fillStyle = rgba(secColor(S.name), i === current.cur ? (loopOn() ? .17 : .09) : .05);
     g.fillRect(xOf(S.a), top, xOf(S.b) - xOf(S.a), h - top);
   });
@@ -846,27 +911,34 @@ function drawWave() {
     g.fillRect(xOf(L.a), top, xOf(L.b) - xOf(L.a), h - top);
   }
   if (P && P.length) {
-    const n = P.length, bw = w / n, cols = song ? ls.map(S => secColor(S.name)) : null;
-    let si = 0;
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n * d, a = Math.max(1, P[i] / 100 * amp);
-      if (song) {
-        while (si < ls.length - 1 && t >= ls[si + 1].a) si++;
-        g.fillStyle = si === current.cur ? cols[si] : rgba(cols[si], .5);
-      } else g.fillStyle = (t >= L.a && t < L.b) ? '#ff9f1c' : '#5a5a60';
-      g.fillRect(i * bw, mid - a, Math.max(1, bw - 0.6), a * 2);
+    const rate = P.length / d, B = Math.max(20, Math.floor(w / 2.5)), bw = w / B;
+    const hs = new Float32Array(B);
+    let localMax = 0;
+    for (let k = 0; k < B; k++) {
+      const i0 = Math.floor((vs + k / B * span) * rate), i1 = Math.max(i0 + 1, Math.ceil((vs + (k + 1) / B * span) * rate));
+      let m = 0;
+      for (let i = i0; i < i1 && i < P.length; i++) if (P[i] > m) m = P[i];
+      hs[k] = m; if (m > localMax) localMax = m;
+    }
+    const norm = zoomed ? (localMax || 63) : 63;   // priartinus banga ištempiama per visą aukštį
+    for (let k = 0; k < B; k++) {
+      const t = vs + (k + 0.5) / B * span, a = Math.max(1, hs[k] / norm * amp);
+      if (song) { const si = sectionAt(t), c = secColor(ls[si].name); g.fillStyle = si === current.cur ? c : rgba(c, .5); }
+      else g.fillStyle = (t >= L.a && t < L.b) ? '#ff9f1c' : '#5a5a60';
+      g.fillRect(k * bw, mid - a, Math.max(1, bw - 0.8), a * 2);
     }
   }
   // sekcijų ribos ir pavadinimai
   g.font = '600 11px -apple-system, sans-serif'; g.textBaseline = 'middle';
-  current.loops.forEach((S, i) => {
-    const x = xOf(S.a), x2 = xOf(S.b);
-    if (isSong() && i > 0) { g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x, top - 4, 1, h - top + 4); }
-    if (!isSong() && i !== current.cur) return;
+  ls.forEach((S, i) => {
+    if (S.b <= vs || S.a >= ve) return;
+    if (!song && i !== current.cur) return;
+    const x = Math.max(0, xOf(S.a)), x2 = Math.min(w, xOf(S.b));
+    if (song && S.a > vs + 0.001) { g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(xOf(S.a), top - 4, 1, h - top + 4); }
     g.save(); g.beginPath(); g.rect(x, 0, Math.max(0, x2 - x - 2), top); g.clip();
     const c = loopColor(S);
     g.fillStyle = i === current.cur ? c : rgba(c, .75);
-    g.fillText(S.name, x + 4, 9);
+    g.fillText(S.name + (zoomed && i === current.cur ? '  ' + fmt(S.a) + '–' + fmt(S.b) : ''), x + 4, 9);
     g.restore();
   });
 }
@@ -876,7 +948,7 @@ window.addEventListener('resize', () => { drawWave(); });
   let down = false;
   function seekTo(e, select) {
     const d = video.duration; if (!d) return;
-    const r = box.getBoundingClientRect(), t = clamp((e.clientX - r.left) / r.width, 0, 1) * d;
+    const r = box.getBoundingClientRect(), wr = waveRange(), t = wr.s + clamp((e.clientX - r.left) / r.width, 0, 1) * (wr.e - wr.s);
     if (select && isSong()) {
       const i = sectionAt(t);
       if (i !== current.cur) { current.cur = i; applySpeed(curLoop().speed || 1); saveSoon(); renderLoops(); }
@@ -1044,7 +1116,11 @@ function syncUI() {
   const L = curLoop(), hc = isSong() ? secColor(L.name) : '';
   $('hA').firstElementChild.style.background = hc; $('hB').firstElementChild.style.background = hc;
   place($('hA'), d ? pos(L.a) : 0); place($('hB'), d ? pos(L.b) : 100); place($('head'), d ? pos(t) : 0);
-  if (audioMode && d) $('waveHead').style.left = (t / d * 100) + '%';
+  if (audioMode && d) {
+    const wr = waveRange(), p = (t - wr.s) / ((wr.e - wr.s) || 1) * 100;
+    $('waveHead').style.left = clamp(p, 0, 100) + '%';
+    $('waveHead').style.visibility = (p < -0.5 || p > 100.5) ? 'hidden' : 'visible';
+  }
   $('timeline').classList.toggle('zoomed', zoom);
   $('zoomBtn').classList.toggle('on', zoom);
   $('zoomBtn').textContent = zoom ? '🔍 Visas įrašas' : '🔍 Priartinti';
@@ -1053,8 +1129,8 @@ function syncUI() {
   $('vA').textContent = fmt(L.a); $('vB').textContent = fmt(L.b);
   $('loopBtn').classList.toggle('on', loopOn());
   const playing = !video.paused && !video.ended;
-  $('playBtn').textContent = playing ? '❚❚' : '▶';
-  $('bigplay').classList.toggle('hidden', playing);
+  $('playBtn').textContent = counting ? '■' : (playing ? '❚❚' : '▶');
+  $('bigplay').classList.toggle('hidden', playing || !!counting);
 }
 $('zoomBtn').onclick = () => { zoom = !zoom; localStorage.setItem('bl-zoom', zoom ? '1' : '0'); syncUI(); };
 
@@ -1108,7 +1184,10 @@ function grabFrame() {
 }
 
 function togglePlay() {
+  if (counting) { cancelCount(); return; }
   if (video.paused) {
+    keepAwake(true);
+    if (current.countIn) { startCountIn(); return; }
     const L = curLoop();
     if (loopOn() && (video.currentTime >= L.b - 0.05 || video.currentTime < L.a)) video.currentTime = L.a;
     video.play().catch(() => {});
@@ -1133,8 +1212,8 @@ $('coverBtn').onclick = () => {
   if (t) { current.thumb = t; saveSoon(); toast('Viršelis: šis kadras'); } else toast('Palauk, kol video užsikraus');
 };
 $('linkBtn').onclick = () => { if (current.link) window.open(current.link, '_blank'); };
-$('pBack').onclick = async () => { video.pause(); await flushSave(); show('list'); renderList(); };
-$('pEdit').onclick = async () => { video.pause(); await flushSave(); openEdit(current, 'player'); };
+$('pBack').onclick = async () => { cancelCount(); video.pause(); await flushSave(); show('list'); renderList(); };
+$('pEdit').onclick = async () => { cancelCount(); video.pause(); await flushSave(); openEdit(current, 'player'); };
 $('pAddVideo').onclick = () => openEdit(current, 'player');
 
 /* A arba B nustatymas.
@@ -1208,6 +1287,109 @@ $('doneBtn').onclick = async () => {
   current.plays = (current.plays || 0) + 1; current.lastPlayed = Date.now();
   await putItem(current); updateCount(); toast('Užskaityta: ' + current.plays + '×');
 };
+
+/* ================= KV: „Tik sekcija“, įskaita ir tempas ================= */
+function updateSongbar() {
+  if (!current) return;
+  const song = isSong();
+  $('songbar').classList.toggle('hidden', !song);
+  if (!song) return;
+  $('waveZoomBtn').classList.toggle('hidden', !audioMode);
+  $('waveZoomBtn').classList.toggle('on', waveZoom);
+  $('countBtn').classList.toggle('on', !!current.countIn);
+  $('tempoBtn').textContent = '♩ ' + (current.bpm || 120) + ' · ' + (current.countBeats || 4);
+}
+$('waveZoomBtn').onclick = () => {
+  waveZoom = !waveZoom; localStorage.setItem('bl-wavezoom', waveZoom ? '1' : '0');
+  updateSongbar(); drawWave(); syncUI();
+};
+$('countBtn').onclick = () => {
+  current.countIn = !current.countIn;
+  saveSoon(); updateSongbar();
+  if (current.countIn && !current.bpm) openTempo();   // pirmą kartą paklausiam tempo
+  else toast(current.countIn ? 'Įskaita įjungta: ' + (current.countBeats || 4) + ' dūžiai prieš grojant' : 'Įskaita išjungta');
+};
+$('tempoBtn').onclick = () => openTempo();
+
+let taps = [];
+function openTempo() {
+  if (!current.bpm) { current.bpm = 120; saveSoon(); }
+  $('bpmVal').textContent = current.bpm;
+  seg('beatsSeg', current.countBeats || 4);
+  taps = [];
+  $('tempoSheet').classList.remove('hidden');
+}
+function closeTempo() { $('tempoSheet').classList.add('hidden'); updateSongbar(); }
+function setBpm(v) { current.bpm = clamp(Math.round(v), 30, 300); $('bpmVal').textContent = current.bpm; saveSoon(); updateSongbar(); }
+document.querySelector('.bpm-row').addEventListener('click', e => {
+  const b = e.target.closest('button[data-bpm]'); if (b) setBpm((current.bpm || 120) + (+b.dataset.bpm));
+});
+$('beatsSeg').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  seg('beatsSeg', b.dataset.v); current.countBeats = +b.dataset.v; saveSoon(); updateSongbar();
+});
+// Tap tempo: tempas iš paskutinių bakstelėjimų (po 2 s pertraukos skaičiuojama iš naujo)
+$('tapBtn').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now); if (taps.length > 8) taps.shift();
+  const c = audioCtx(); click(c.currentTime + 0.005, taps.length === 1);
+  const btn = $('tapBtn'); btn.classList.add('hit'); setTimeout(() => btn.classList.remove('hit'), 90);
+  if (taps.length >= 2) setBpm(60000 * (taps.length - 1) / (taps[taps.length - 1] - taps[0]));
+});
+$('tempoDone').onclick = closeTempo;
+$('tempoSheet').addEventListener('click', e => { if (e.target === $('tempoSheet')) closeTempo(); });
+
+/* Įskaitos garsas per Web Audio (tiksliai pagal laiką) */
+let actx = null, counting = null;
+function audioCtx() {
+  // kad įskaita girdėtųsi ir kai iPhone tylos jungiklis įjungtas
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; actx = new AC(); }
+  if (actx.state !== 'running') actx.resume().catch(() => {});
+  return actx;
+}
+function click(time, accent) {
+  const c = actx, o = c.createOscillator(), g = c.createGain();
+  o.type = 'square'; o.frequency.value = accent ? 1800 : 1200;
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(accent ? 0.6 : 0.4, time + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
+  o.connect(g); g.connect(c.destination);
+  o.start(time); o.stop(time + 0.06);
+  return { o, g };
+}
+function showCount(n, first) {
+  const el = $('countBig'); el.textContent = n; el.classList.toggle('first', first); el.classList.remove('hidden');
+}
+function startCountIn() {
+  const L = curLoop();
+  if (loopOn()) video.currentTime = L.a;
+  const beats = current.countBeats || 4, rate = video.playbackRate || 1;
+  const iv = 60 / ((current.bpm || 120) * rate);        // sulėtinus, įskaita irgi lėtesnė
+  const c = audioCtx(), lead = 0.15, t0 = c.currentTime + lead;
+  const nodes = [], timers = [];
+  for (let i = 0; i < beats; i++) {
+    nodes.push(click(t0 + i * iv, i === 0));
+    timers.push(setTimeout(() => showCount(i + 1, i === 0), (lead + i * iv) * 1000));
+  }
+  // video paleidžiamas truputį anksčiau, nes iPhone jam reikia kelių dešimčių ms
+  timers.push(setTimeout(() => {
+    counting = null; $('countBig').classList.add('hidden');
+    video.play().catch(() => {}); syncUI();
+  }, Math.max(0, (lead + beats * iv) * 1000 - 40)));
+  counting = { nodes, timers };
+  syncUI();
+}
+function cancelCount() {
+  if (!counting) return;
+  counting.timers.forEach(clearTimeout);
+  counting.nodes.forEach(n => { try { n.o.stop(); } catch {} try { n.g.disconnect(); } catch {} });
+  counting = null;
+  $('countBig').classList.add('hidden');
+  syncUI();
+}
 
 /* ================= Startas ================= */
 renderList();
