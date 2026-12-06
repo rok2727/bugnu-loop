@@ -176,7 +176,11 @@
   .songbar button.on { background: var(--blue); color: #001428; font-weight: 600; }
   /* Įskaitos mygtukas: skaičiukai 1 2 3 4 didėja (kaip Logic) */
   .songbar #countBtn { flex: 0 0 66px; padding: 4px 0; }
-  .songbar #tempoBtn { -webkit-user-select: none; user-select: none; }
+  /* Metronomas: kairė dalis įjungia / išjungia, dešinė atidaro nustatymus */
+  .songbar .metro-grp { flex: 1.3; display: flex; gap: 2px; min-width: 0; }
+  .songbar .metro-grp #tempoBtn { border-radius: 12px 4px 4px 12px; }
+  .songbar #tempoSet { flex: 0 0 40px; padding: 0; display: grid; place-items: center; border-radius: 4px 12px 12px 4px; }
+  .sliders { width: 20px; height: 20px; fill: var(--panel2); stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .ci { display: inline-flex; align-items: baseline; gap: 1px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .ci i { font-style: normal; }
   .ci i:nth-child(1) { font-size: 10px; } .ci i:nth-child(2) { font-size: 12px; }
@@ -306,10 +310,11 @@
     <div class="songbar hidden" id="songbar">
       <button id="waveZoomBtn">🔍 Tik sekcija</button>
       <button id="countBtn" aria-label="Įskaita"><span class="ci"><i>1</i><i>2</i><i>3</i><i>4</i></span></button>
-      <button id="tempoBtn" aria-label="Metronomas (palaikius – tempas ir nustatymai)"><svg class="metro" viewBox="0 0 24 24" aria-hidden="true">
+      <div class="metro-grp"><button id="tempoBtn" aria-label="Metronomas: įjungti / išjungti"><svg class="metro" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M9 2.8h6l4.2 18.4H4.8z"/><path d="M6.2 15.2h11.6"/>
         <g class="arm" id="metroArm"><path d="M12 18V4.5"/><rect x="10.3" y="7.4" width="3.4" height="2.6" rx=".6"/></g>
-      </svg><span id="bpmLbl">120</span></button>
+      </svg><span id="bpmLbl">120</span></button><button id="tempoSet" aria-label="Tempas ir metronomo nustatymai"><svg class="sliders" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg></button></div>
     </div>
     <div class="timeline" id="timeline">
       <div class="track"></div>
@@ -1902,26 +1907,10 @@ $('countBtn').onclick = () => {
   if (current.countIn && !current.bpm) openTempo();   // pirmą kartą paklausiam tempo
   else toast(current.countIn ? 'Įskaita įjungta: ' + (current.countBeats || 4) + ' dūžiai prieš grojant' : 'Įskaita išjungta');
 };
-/* Tempo mygtukas: bakstelėjus metronomas įsijungia / išsijungia, palaikius (~0.45 s) atsidaro tempas ir nustatymai */
-(() => {
-  const b = $('tempoBtn'); let lpT = 0, held = false;
-  b.addEventListener('pointerdown', () => {
-    held = false; clearTimeout(lpT);
-    lpT = setTimeout(() => { held = true; try { navigator.vibrate && navigator.vibrate(12); } catch {} openTempo(); }, 450);
-  });
-  const stop = () => clearTimeout(lpT);
-  b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('pointerleave', stop);
-  b.addEventListener('touchend', e => { if (held) e.preventDefault(); });   // po palaikymo paspaudimo nebėra
-  b.addEventListener('contextmenu', e => e.preventDefault());
-  b.addEventListener('click', () => {
-    if (held) { held = false; return; }
-    toggleMetro();
-    if (metro && !localStorage.getItem('bl-metro-hint')) {
-      localStorage.setItem('bl-metro-hint', '1');
-      toast('Metronomas: ' + (current.bpm || 120) + ' BPM. Palaikyk mygtuką – tempas ir nustatymai');
-    }
-  });
-})();
+/* Metronomo mygtukas perskeltas: kairė dalis (ikonėlė + BPM) įjungia / išjungia, dešinė atidaro nustatymus.
+   (v7.4 buvo palaikymas – nepatogu.) */
+$('tempoBtn').onclick = () => toggleMetro();
+$('tempoSet').onclick = () => openTempo();
 
 let taps = [];
 function openTempo() {
@@ -2089,7 +2078,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v7.4';
+const APP_VERSION = 'v7.5';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
