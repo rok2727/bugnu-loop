@@ -56,6 +56,8 @@
   .thumb { flex: none; width: 46px; height: 62px; border-radius: 9px; background: var(--panel2) center/cover no-repeat;
     display: grid; place-items: center; font-size: 18px; color: var(--dim); }
   .thumb.song { height: 46px; font-size: 20px; }
+  .strip { display: flex; gap: 2px; height: 5px; margin-top: 7px; border-radius: 3px; overflow: hidden; }
+  .strip span { display: block; min-width: 2px; }
   .empty { text-align: center; color: var(--dim); padding: 50px 20px; line-height: 1.5; }
   .empty b { color: var(--text); }
   .foot { margin-top: 28px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
@@ -488,10 +490,18 @@ async function renderList() {
         <div class="t">${esc(i.title) || '(be pavadinimo)'}</div>
         ${i.pattern ? `<div class="pat mono">${esc(i.pattern.split('\n')[0])}</div>` : ''}
         <div class="meta">${meta.join(' · ')}</div>
+        ${strip(i)}
       </div>
       ${th}
     </div>`;
   }).join('');
+}
+// Gabalo sekcijų juostelė sąraše (spalvos pagal tipą)
+function strip(i) {
+  if (i.kind !== 'song' || i.loops.length < 2) return '';
+  const end = Math.max(...i.loops.map(L => L.b)) || 1;
+  return '<div class="strip">' + i.loops.map(L =>
+    `<span style="flex:${Math.max(0.001, (L.b - L.a) / end)};background:${secColor(L.name)}"></span>`).join('') + '</div>';
 }
 $('tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -736,6 +746,27 @@ async function computePeaks(blob, N = 800) {
   }
   return out.map(v => Math.round(max ? v / max * 100 : 0));
 }
+/* Sekcijų spalvos pagal tipą (atpažįstama ir lietuviškai: posmas, priedainis…) */
+const SECTION_TYPES = [
+  ['#a78bfa', ['pre-chorus', 'prechorus', 'pre chorus', 'prieš priedainį']],
+  ['#2dd4bf', ['intro', 'įžanga', 'izanga']],
+  ['#60a5fa', ['verse', 'posmas', 'kupletas']],
+  ['#ff9f1c', ['chorus', 'priedainis']],
+  ['#4ade80', ['bridge', 'tiltas', 'tiltelis']],
+  ['#f472b6', ['solo']],
+  ['#facc15', ['break', 'pertrauka', 'pauzė', 'pauze']],
+  ['#f87171', ['outro', 'pabaiga', 'išėjimas']],
+];
+const NEUTRAL = '#8a8a92';
+function secColor(name) {
+  const n = String(name || '').toLowerCase().trim();
+  for (const [c, keys] of SECTION_TYPES) if (keys.some(k => n.startsWith(k))) return c;
+  return NEUTRAL;
+}
+// Grupės gabale spalva pagal sekcijos tipą, fill'uose visada oranžinė
+function loopColor(L) { return isSong() ? secColor(L.name) : '#ff9f1c'; }
+function rgba(hex, a) { const v = parseInt(hex.slice(1), 16); return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${a})`; }
+
 function drawWave() {
   if (!audioMode || !current) return;
   const box = $('waveBox'), cv = $('wave'), dpr = window.devicePixelRatio || 1;
@@ -749,14 +780,25 @@ function drawWave() {
   if (!d) return;
   const top = 18, mid = top + (h - top - 6) / 2, amp = (h - top - 6) / 2;
   const L = curLoop(), xOf = t => t / d * w;
-  // pasirinkta sekcija / loop'as
-  g.fillStyle = loopOn() ? 'rgba(255,159,28,.12)' : 'rgba(255,255,255,.04)';
-  g.fillRect(xOf(L.a), top, xOf(L.b) - xOf(L.a), h - top);
+  const song = isSong(), ls = current.loops;
+  // fonas: gabale kiekviena sekcija savo spalva, pasirinkta ryškesnė
+  if (song) ls.forEach((S, i) => {
+    g.fillStyle = rgba(secColor(S.name), i === current.cur ? (loopOn() ? .17 : .09) : .05);
+    g.fillRect(xOf(S.a), top, xOf(S.b) - xOf(S.a), h - top);
+  });
+  else {
+    g.fillStyle = loopOn() ? 'rgba(255,159,28,.12)' : 'rgba(255,255,255,.04)';
+    g.fillRect(xOf(L.a), top, xOf(L.b) - xOf(L.a), h - top);
+  }
   if (P && P.length) {
-    const n = P.length, bw = w / n;
+    const n = P.length, bw = w / n, cols = song ? ls.map(S => secColor(S.name)) : null;
+    let si = 0;
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n * d, a = Math.max(1, P[i] / 100 * amp);
-      g.fillStyle = (t >= L.a && t < L.b) ? '#ff9f1c' : '#5a5a60';
+      if (song) {
+        while (si < ls.length - 1 && t >= ls[si + 1].a) si++;
+        g.fillStyle = si === current.cur ? cols[si] : rgba(cols[si], .5);
+      } else g.fillStyle = (t >= L.a && t < L.b) ? '#ff9f1c' : '#5a5a60';
       g.fillRect(i * bw, mid - a, Math.max(1, bw - 0.6), a * 2);
     }
   }
@@ -767,7 +809,8 @@ function drawWave() {
     if (isSong() && i > 0) { g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x, top - 4, 1, h - top + 4); }
     if (!isSong() && i !== current.cur) return;
     g.save(); g.beginPath(); g.rect(x, 0, Math.max(0, x2 - x - 2), top); g.clip();
-    g.fillStyle = i === current.cur ? '#ff9f1c' : '#9a9aa0';
+    const c = loopColor(S);
+    g.fillStyle = i === current.cur ? c : rgba(c, .75);
     g.fillText(S.name, x + 4, 9);
     g.restore();
   });
@@ -841,8 +884,12 @@ function deleteSection() {
 
 /* ================= Loop'ų / sekcijų mygtukai ================= */
 function renderLoops() {
-  $('loops').innerHTML = current.loops.map((L, i) =>
-    `<button class="chip${i === current.cur ? ' on' : ''}" data-i="${i}">${esc(L.name)}</button>`).join('') +
+  const song = isSong();
+  $('loops').innerHTML = current.loops.map((L, i) => {
+    let st = '';
+    if (song) { const c = secColor(L.name); st = i === current.cur ? `background:${c};color:#141414` : `background:${rgba(c, .16)};color:${c}`; }
+    return `<button class="chip${i === current.cur ? ' on' : ''}" data-i="${i}" style="${st}">${esc(L.name)}</button>`;
+  }).join('') +
     (isSong() ? '<button class="chip add" data-add="1">＋ Sekcija čia</button>' : '<button class="chip add" data-add="1">＋ Loop\'as</button>');
   const on = $('loops').querySelector('.chip.on');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -876,7 +923,8 @@ $('loops').addEventListener('click', e => {
   const song = isSong(), L = curLoop();
   $('sheetTitle').textContent = L.name + ' · ' + fmt(L.a) + '–' + fmt(L.b);
   $('shPresets').classList.toggle('hidden', !song);
-  if (song) $('shPresets').innerHTML = PRESETS.map(p => `<button data-p="${p}">${p}</button>`).join('');
+  if (song) $('shPresets').innerHTML = PRESETS.map(p => { const c = secColor(p);
+    return `<button data-p="${p}" style="background:${rgba(c, .18)};color:${c}">${p}</button>`; }).join('');
   $('shRename').textContent = song ? 'Kitas pavadinimas…' : 'Pervadinti';
   $('shDelete').textContent = song ? (current.cur > 0 ? 'Ištrinti (sujungti su ankstesne)' : 'Ištrinti (sujungti su kita)') : 'Ištrinti šį loop\'ą';
   $('shDelete').classList.toggle('hidden', current.loops.length < 2);
@@ -930,10 +978,16 @@ function syncUI() {
   current.loops.forEach((L, i) => {
     const el = box.children[i], l = clamp(pos(L.a), 0, 100), r = clamp(pos(L.b), 0, 100);
     el.className = 'region' + (i === current.cur ? (loopOn() ? '' : ' off') : ' dim');
+    if (isSong()) {
+      const c = secColor(L.name), sel = i === current.cur;
+      el.style.background = sel ? (loopOn() ? rgba(c, .28) : '') : rgba(c, .5);
+      el.style.borderTopColor = el.style.borderBottomColor = sel && loopOn() ? c : '';
+    } else { el.style.background = ''; el.style.borderTopColor = el.style.borderBottomColor = ''; }
     el.style.left = l + '%'; el.style.width = Math.max(0, r - l) + '%';
     el.style.display = (r <= 0 || l >= 100 || !d) ? 'none' : '';
   });
-  const L = curLoop();
+  const L = curLoop(), hc = isSong() ? secColor(L.name) : '';
+  $('hA').firstElementChild.style.background = hc; $('hB').firstElementChild.style.background = hc;
   place($('hA'), d ? pos(L.a) : 0); place($('hB'), d ? pos(L.b) : 100); place($('head'), d ? pos(t) : 0);
   if (audioMode && d) $('waveHead').style.left = (t / d * 100) + '%';
   $('timeline').classList.toggle('zoomed', zoom);
