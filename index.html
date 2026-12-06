@@ -224,6 +224,13 @@
   .mrow.off .mtog { background: var(--panel2); color: var(--dim); font-weight: 400; text-decoration: line-through; }
   .mrow input[type=range] { flex: 1; min-width: 0; accent-color: var(--ok); height: 36px; margin: 0; }
   .mrow.off input[type=range] { opacity: .35; }
+  /* Pagalbiniai garsai (ne muzikos dalis) – atskirti brūkšniu ir savo spalvomis, kaip jų mygtukai viršuje */
+  .mrow.fx-first { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
+  .mrow.fx-metro .mtog { background: rgba(229,83,75,.18); color: var(--warn); }
+  .mrow.fx-metro input[type=range] { accent-color: var(--warn); }
+  .mrow.fx-voice .mtog { background: rgba(180,140,255,.18); color: #b48cff; }
+  .mrow.fx-voice input[type=range] { accent-color: #b48cff; }
+  .mrow.fx.off .mtog { background: var(--panel2); color: var(--dim); }
   .tracks-edit { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
   .trow { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line);
     border-radius: 12px; padding: 4px 4px 4px 10px; }
@@ -1555,7 +1562,7 @@ async function openMulti(it, tok) {
 
 /* Bendras mikseris (v9.2): įrašo takeliai + metronomas + balsas. Kiekvieną eilutę galima įjungti / išjungti ir patildyti.
    Metronomo ir balso garsumas saugomas gabale (current.fx). */
-const FX = [['metro', '🥁 Metronomas'], ['voice', '🗣 Balsas']], FX_VOL = 0.82;
+const FX = [['metro', '⏱ Click'], ['voice', '🗣 Įspėjimai']], FX_VOL = 0.82;   // v10.3: ne „Balsas“, kad nesimaišytų su vokalo takeliu
 const fxOf = k => { const f = (current.fx = current.fx || {}); return (f[k] = f[k] || { vol: FX_VOL, on: true }); };
 // garsumo daugiklis: numatytas slankiklis (82) ≈ 1, t. y. kaip iki v9.2
 const fxGain = k => { const f = current && current.fx && current.fx[k]; return f ? trackGain(f) / (FX_VOL * FX_VOL) : 1; };
@@ -1563,15 +1570,15 @@ function renderMixer() {
   const m = $('mixer');
   if (!current || !songKind(current.kind) || !(current.tracks || []).length) { m.innerHTML = ''; return; }
   const multi = multiTracks(current), ts = useMix(current) ? current.tracks : [];
-  const row = (attr, on, label, vol) => `
-    <div class="mrow${on ? '' : ' off'}" ${attr}>
+  const row = (attr, on, label, vol, cls = '') => `
+    <div class="mrow${cls}${on ? '' : ' off'}" ${attr}>
       <button class="mtog">${label}</button>
       <input type="range" min="0" max="100" step="1" value="${Math.round(vol * 100)}" aria-label="garsumas">
     </div>`;
   const anyOff = multi && ts.some(t => t.on === false);
   m.innerHTML = `<div class="mt"><span>Garsai: bakstelk, kad įjungtum / išjungtum</span>${anyOff ? '<button data-all="1">Visi takeliai</button>' : ''}</div>` +
     ts.map(t => row(`data-t="${esc(t.id)}"`, t.on !== false, multi ? `${stemIcon(t.name)} ${esc(t.name)}` : '🎧 Įrašas', t.vol == null ? 1 : t.vol)).join('') +
-    FX.map(([k, label]) => { const f = fxOf(k); return row(`data-fx="${k}"`, f.on !== false, label, f.vol); }).join('');
+    FX.map(([k, label], n) => { const f = fxOf(k); return row(`data-fx="${k}"`, f.on !== false, label, f.vol, ' fx fx-' + k + (n ? '' : ' fx-first')); }).join('');
 }
 const mixItem = r => r.dataset.fx ? fxOf(r.dataset.fx) : current.tracks.find(x => x.id === r.dataset.t);
 $('mixer').addEventListener('click', e => {
@@ -2655,7 +2662,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.2';
+const APP_VERSION = 'v10.3';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
