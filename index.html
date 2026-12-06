@@ -364,7 +364,7 @@
     <div class="times mono"><span id="tCur">0:00.0</span><span class="tbtns"><button id="zoomBtn">🔍 Priartinti</button><button id="snapBtn" class="hidden">🧲 Taktai</button></span><span id="tDur">0:00.0</span></div>
     <div class="gridbar hidden" id="gridBar">
       <button id="gridEarly" aria-label="Visą tinklelį 10 ms anksčiau">◀ 10 ms</button>
-      <button id="gridOne">📍 Čia „1“</button>
+      <button id="gridOne">📍 Pridėti tašką</button>
       <button id="gridLate" aria-label="Visą tinklelį 10 ms vėliau">10 ms ▶</button>
       <button id="gridDone" aria-label="Baigti taisyti tinklelį">✓</button>
     </div>
@@ -438,7 +438,7 @@
     <div class="sheet-t">Ritmas iš įrašo (dūžiai ir takto „1“)</div>
     <div class="hint" id="anaTxt"></div>
     <div class="ana-row" id="anaRow"><button data-ana="half">÷2</button><button data-ana="dbl">×2</button><button data-ana="prev">◀ „1“</button><button data-ana="next">„1“ ▶</button></div>
-    <button id="gridEditBtn">📍 Taisyti tinklelį: „1“ ir poslinkis</button>
+    <button id="gridEditBtn">📍 Tinklelio taisymas</button>
     <button id="gridClear" class="hidden">Išvalyti 📍 taškus</button>
     <div class="ana-row"><button data-ana="use" id="anaUse">Naudoti</button><button data-ana="redo" id="anaRedo">↻ Iš naujo</button></div>
     <button id="tempoDone" class="primary">Gerai</button>
@@ -2731,7 +2731,7 @@ function gridSetOne() {
   if (prev === undefined) { const k = markIdx(t); if (k >= 0) g.down = ((k % m) + m) % m; }   // pirmas taškas – ir fazė iki jo
   gridChanged();
   const ms = Math.round(Math.abs(dt) * 1000);
-  toast('📍 „1“ ties ' + fmt(t) + (ms ? ' (pastumta ' + (dt > 0 ? '+' : '−') + ms + ' ms' + (prev !== undefined ? ', nuo čia į priekį' : '') + ')' : '') + (replaced ? '. Senas taškas šalia pakeistas.' : ''));
+  toast('📍 Taškas ties ' + fmt(t) + ' – čia takto pradžia' + (ms ? ' (pastumta ' + (dt > 0 ? '+' : '−') + ms + ' ms' + (prev !== undefined ? ', nuo čia į priekį' : '') + ')' : '') + (replaced ? '. Senas taškas šalia pakeistas.' : ''));
 }
 // ◀ ▶ – atkarpa, kurioje grojimo vieta
 function gridNudge(dt) {
@@ -2745,7 +2745,7 @@ function gridNudge(dt) {
 }
 function gridEdit(on) {
   $('gridBar').classList.toggle('hidden', !on);
-  if (on) toast('Pastatyk grojimo vietą ant tikro „1“ ir spausk „Čia 1“. Kitas taškas (pvz. po bridžo) taiso tik nuo savęs į priekį. ◀ ▶ – po 10 ms.');
+  if (on) toast('Pastatyk grojimo vietą ant takto pradžios ir spausk „📍 Pridėti tašką“. Kitas taškas (pvz. po bridžo) taiso tik nuo savęs į priekį. ◀ ▶ – po 10 ms.');
 }
 $('gridEditBtn').onclick = () => { closeTempo(); gridEdit(true); };
 $('gridDone').onclick = () => gridEdit(false);
@@ -2856,7 +2856,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.6';
+const APP_VERSION = 'v10.7';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
