@@ -43,6 +43,10 @@
   .tabs button { flex: 1; background: transparent; padding: 9px 4px; font-size: 15px; color: var(--dim); }
   .tabs button.on { background: var(--panel2); color: var(--text); font-weight: 600; }
   .tabs .n { font-size: 12px; opacity: .7; margin-left: 4px; }
+  /* KV tab'e – Kosminio Vandens kaukolė su bangomis; spalva kaip užrašų (pasirinkus balta, kitaip pilka) */
+  .tabs button[data-f="song"] { display: flex; align-items: center; justify-content: center; padding-top: 6px; padding-bottom: 6px; }
+  .kv-logo { display: block; width: 72px; height: 26px; background: currentColor;
+    -webkit-mask: url(kv-logo.png) center / contain no-repeat; mask: url(kv-logo.png) center / contain no-repeat; }
   .list { display: flex; flex-direction: column; gap: 8px; }
   .card { background: var(--panel); border-radius: 14px; padding: 10px 10px 10px 12px; display: flex; gap: 12px; align-items: center; }
   .card:active { background: var(--panel2); }
@@ -224,7 +228,7 @@
   </header>
   <div class="tabs" id="tabs">
     <button data-f="lesson">BYTAI<span class="n"></span></button>
-    <button data-f="song">KV<span class="n"></span></button>
+    <button data-f="song" aria-label="KV"><span class="kv-logo"></span><span class="n"></span></button>
     <button data-f="pmr">PMR<span class="n"></span></button>
   </div>
   <div class="list" id="items"></div>
@@ -1979,7 +1983,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v7.2';
+const APP_VERSION = 'v7.3';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
