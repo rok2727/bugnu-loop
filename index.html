@@ -1394,11 +1394,10 @@ function cancelCount() {
 /* ================= Startas ================= */
 renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-// Versija iš cache pavadinimo (publikavimo skriptas įrašo datą, pvz. droolp-202612061439)
-if (window.caches) caches.keys().then(ks => {
-  const k = ks.filter(x => /^droolp-\d{12}$/.test(x)).sort().pop();
-  if (k) { const d = k.slice(7); $('ver').textContent = `DROOLP · versija ${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)} ${d.slice(8, 10)}:${d.slice(10, 12)}`; }
-}).catch(() => {});
+// Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
+// Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
+const APP_VERSION = 'v5';
+$('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
 </html>
