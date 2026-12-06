@@ -432,6 +432,7 @@
     <div class="hint" id="anaTxt"></div>
     <div class="ana-row" id="anaRow"><button data-ana="half">÷2</button><button data-ana="dbl">×2</button><button data-ana="prev">◀ „1“</button><button data-ana="next">„1“ ▶</button></div>
     <button id="gridEditBtn">📍 Taisyti tinklelį: „1“ ir poslinkis</button>
+    <button id="gridClear" class="hidden">Išvalyti 📍 taškus</button>
     <div class="ana-row"><button data-ana="use" id="anaUse">Naudoti</button><button data-ana="redo" id="anaRedo">↻ Iš naujo</button></div>
     <button id="tempoDone" class="primary">Gerai</button>
   </div>
@@ -1740,14 +1741,21 @@ function drawWave() {
   }
   // dūžių tinklelis virš bangos: takto „1“ – ryškesnė linija su žymeke viršuje, kiti dūžiai blankūs (matomi priartinus)
   if (song && gridOK()) {
-    const bs = current.grid.beats, m = metroMeter(), dn = gridDown(), pxBeat = (60 / (current.grid.bpm || 120)) / span * w;
+    const V = gridView(1), bs = V.beats, m = metroMeter(), pxBeat = (60 / (current.grid.bpm || 120)) / span * w;
     for (let i = 0; i < bs.length; i++) {
       const t = bs[i]; if (t < vs || t > ve) continue;
-      const bar = i % m === dn, x = Math.round(xOf(t));
+      const bar = V.down[i], x = Math.round(xOf(t));
       if (bar ? pxBeat * m < 3 : pxBeat < 7) continue;
       g.fillStyle = bar ? 'rgba(255,255,255,.32)' : 'rgba(255,255,255,.13)';
       g.fillRect(x, top, 1, h - top);
       if (bar && pxBeat * m >= 10) { g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(x - 1, top, 3, 5); }
+    }
+    // 📍 rankiniai „1“ taškai – oranžinė linija su trikampiu viršuje
+    for (const t of current.grid.marks || []) {
+      if (t < vs || t > ve) continue;
+      const x = Math.round(xOf(t));
+      g.fillStyle = 'rgba(255,159,28,.7)'; g.fillRect(x, top, 2, h - top);
+      g.fillStyle = '#ff9f1c'; g.beginPath(); g.moveTo(x - 5, top); g.lineTo(x + 6, top); g.lineTo(x + 1, top + 8); g.closePath(); g.fill();
     }
   }
   // sekcijų ribos ir pavadinimai
@@ -2351,10 +2359,11 @@ function stopMetro(quiet) {
 // Gabalo dūžiai clickui: tik jei įjungtas snap'as ir analizės tempas sutampa su BPM (jei analizė rado 2× – kas antras dūžis)
 function metroSync() {
   if (!isSong() || snapMode === 'off' || !gridOK()) return null;
-  const g = current.grid, q = g.bpm / (current.bpm || 120), m = metroMeter(), dn = gridDown();
-  if (Math.abs(q - 1) < 0.04) return { beats: g.beats, down: dn, m, bar: snapMode === 'bar' };
-  if (Math.abs(q - 2) < 0.08) return { beats: g.beats.filter((_, i) => ((i - dn) % 2 + 2) % 2 === 0), down: Math.floor(dn / 2) % m, m, bar: snapMode === 'bar' };
-  return null;
+  const g = current.grid, q = g.bpm / (current.bpm || 120);
+  const st = Math.abs(q - 1) < 0.04 ? 1 : Math.abs(q - 2) < 0.08 ? 2 : 0;
+  if (!st) return null;
+  const V = gridView(st);
+  return { beats: V.beats, flags: V.down, bar: snapMode === 'bar' };
 }
 function metroBeat(t, acc, iv, now) {
   const x = click(t, acc); x.t = t; metro.nodes.push(x);
@@ -2416,7 +2425,7 @@ function metroTickSync(S, now, horizon) {
     const b = Math.min(b0, cutB);
     // 30 ms tolerancija: dūžis ties pat loop'o / grojimo pradžia (truputį prieš ją) irgi suskamba
     for (let i = lowerBound(bs, a - 0.03); i < bs.length && bs[i] < b; i++) {
-      const down = ((i - S.down) % S.m + S.m) % S.m === 0;
+      const down = S.flags[i];
       const t = Math.max(t0 + (bs[i] - a) / r, now), prev = metro.done.get(i);
       if (t0 + (bs[i] - a) / r < now - 0.03) continue;
       if (prev !== undefined && Math.abs(prev - t) < 0.08) continue;   // jau suplanuotas
@@ -2436,7 +2445,29 @@ let anaBusy = null, snapMode = localStorage.getItem('bl-snap') || 'bar';
 const gridSig = it => trackSig(it) + '|' + (it.tracks || []).map(t => t.size || 0).join(',');
 const gridOK = () => !!(current && current.grid && current.grid.beats && current.grid.beats.length > 4 && current.grid.sig === gridSig(current));
 const gridDown = () => { const m = metroMeter(); return ((current.grid.down % m) + m) % m; };
-function gridDowns() { const m = metroMeter(), dn = gridDown(); return current.grid.beats.filter((_, i) => i % m === dn); }
+/* v10.5: „1“ taškai (grid.marks – laikai). Kiekvienas taškas pradeda atkarpą: nuo jo dūžio skaičiuojami taktai.
+   Iki pirmo taško – grid.down (analizės ar ◀ „1“ ▶ fazė). */
+function gridSegs() {
+  const g = current.grid, bs = g.beats, segs = [{ i0: 0, ref: gridDown() }];
+  for (const t of g.marks || []) {
+    const j = lowerBound(bs, t - 0.02);
+    if (j < bs.length && Math.abs(bs[j] - t) < 0.02 && j > segs[segs.length - 1].i0) segs.push({ i0: j, ref: j });
+  }
+  return segs;
+}
+// Dūžiai ir kurie iš jų „1“; st = 2 – kas antras dūžis (kai analizė rado 2× greitesnį tempą nei BPM)
+function gridView(st = 1) {
+  const bs = current.grid.beats, m = metroMeter(), segs = gridSegs(), beats = [], down = [];
+  let s = 0;
+  for (let i = 0; i < bs.length; i++) {
+    while (s + 1 < segs.length && i >= segs[s + 1].i0) s++;
+    const k = i - segs[s].ref;
+    if (((k % st) + st) % st) continue;
+    beats.push(bs[i]); down.push((((k / st) % m) + m) % m === 0);
+  }
+  return { beats, down };
+}
+function gridDowns() { const v = gridView(1); return v.beats.filter((_, i) => v.down[i]); }
 function lowerBound(a, t) { let lo = 0, hi = a.length; while (lo < hi) { const md = (lo + hi) >> 1; if (a[md] < t) lo = md + 1; else hi = md; } return lo; }
 function nearestIn(a, t) {
   const j = lowerBound(a, t); let best = null;
@@ -2549,6 +2580,9 @@ function updateAnaUI() {
   $('anaTxt').textContent = txt;
   $('anaRow').querySelectorAll('button').forEach(b => { b.disabled = !ok || busy; });
   $('gridEditBtn').disabled = !ok || busy;
+  const nm = ok ? (g.marks || []).length : 0;
+  $('gridClear').classList.toggle('hidden', !nm);
+  $('gridClear').textContent = 'Išvalyti 📍 taškus (' + nm + ')';
   const use = ok && Math.round(g.bpm) !== current.bpm;
   $('anaUse').classList.toggle('hidden', !use);
   if (use) $('anaUse').textContent = 'Naudoti ' + Math.round(g.bpm) + ' BPM';
@@ -2561,6 +2595,16 @@ document.querySelector('#tempoSheet .sheet').addEventListener('click', e => {
   if (op === 'redo') { analyzeSong(current, true); return; }
   if (!gridOK()) return;
   const m = metroMeter(), follow = current.bpm === Math.round(g.bpm);   // jei BPM buvo iš analizės – keičiasi kartu
+  if ((op === 'dbl' || op === 'half') && (g.marks || []).length) { g.marks = []; toast('📍 taškai išvalyti – po ÷2 / ×2 pažymėk iš naujo'); }
+  if ((op === 'prev' || op === 'next') && (g.marks || []).length) {
+    // grojimo vieta po 📍 taško – perstumiam to taško „1“ per vieną dūžį
+    const pos = M.currentTime, mk = g.marks.filter(x => x <= pos + 0.02).pop(), k = mk !== undefined ? markIdx(mk) : -1;
+    if (k >= 0) {
+      const nk = clamp(k + (op === 'next' ? 1 : -1), 0, g.beats.length - 1);
+      g.marks = g.marks.map(x => x === mk ? g.beats[nk] : x);
+      saveSoon(); updateSongbar(); updateAnaUI(); gridChanged(); return;
+    }
+  }
   if (op === 'dbl') {
     const nb = [];
     g.beats.forEach((v, i) => { nb.push(v); if (i + 1 < g.beats.length) nb.push(Math.round((v + g.beats[i + 1]) / 2 * 1000) / 1000); });
@@ -2576,21 +2620,40 @@ document.querySelector('#tempoSheet .sheet').addEventListener('click', e => {
   saveSoon(); updateSongbar(); updateAnaUI(); drawWave();
 });
 
-/* ================= Tinklelio taisymas ranka (v10.4) =================
-   „Čia 1“: visas analizės tinklelis pastumiamas tiek, kad artimiausias dūžis kristų tiksliai ant grojimo vietos,
-   ir tas dūžis tampa takto „1“. ◀ ▶ – visą tinklelį po 10 ms. Tinklelis toliau seka gabalo tempo svyravimus.
-   Sekcijų ribos, stovėjusios ant seno tinklelio dūžių, pasislenka kartu. */
-function gridShift(dt) {
-  const g = current.grid, old = g.beats, d = M.duration || Infinity, m = metroMeter();
-  const onGrid = x => { const v = nearestIn(old, x); return v !== null && Math.abs(v - x) < 0.03; };
+/* ================= Tinklelio taisymas ranka (v10.4–v10.5) =================
+   „Čia 1“ padeda 📍 tašką: artimiausias dūžis pastumiamas ant grojimo vietos ir tampa takto „1“.
+   Pirmas taškas pastumia visą tinklelį (ir atgal iki pradžios); kiti – tik nuo savęs iki kito taško ar galo
+   (pvz. po bridžo, kur analizė pasimetė). Šalia (per taktą) esantis senas taškas pakeičiamas.
+   ◀ ▶ – atkarpą, kurioje stovi grojimo vieta, po 10 ms. Sekcijų ribos ant tų dūžių slenka kartu. */
+const r3 = v => Math.round(v * 1000) / 1000;
+function markIdx(t) { const bs = current.grid.beats, j = lowerBound(bs, t - 0.02); return j < bs.length && Math.abs(bs[j] - t) < 0.02 ? j : -1; }
+// Pastumia dūžius [i0, i1) per dt kartu su sekcijų ribomis ir taškais toje atkarpoje
+function shiftRange(i0, i1, dt) {
+  const g = current.grid, bs = g.beats, d = M.duration || Infinity;
+  if (i1 <= i0) return;
+  const lo = bs[i0] - 0.03, hi = bs[i1 - 1] + 0.03;
+  const onGrid = x => { if (x < lo || x > hi) return false; const v = nearestIn(bs, x); return v !== null && Math.abs(v - x) < 0.03; };
   const mv = new Map();                          // ta pati riba (a ir b) pasislenka vienodai
-  const shift = x => { if (x <= 0.001 || x >= d - 0.001 || !onGrid(x)) return x; if (!mv.has(x)) mv.set(x, clamp(x + dt, 0, d)); return mv.get(x); };
-  for (const L of current.loops) { L.a = shift(L.a); L.b = shift(L.b); }
-  let nb = old.map(v => Math.round((v + dt) * 1000) / 1000), drop = 0;
-  while (drop < nb.length && nb[drop] < 0) drop++;
-  if (drop) { nb = nb.slice(drop); g.down = (((g.down - drop) % m) + m) % m; }
-  g.beats = nb;
-  gridChanged();
+  const sh = x => { if (x <= 0.001 || x >= d - 0.001 || !onGrid(x)) return x; if (!mv.has(x)) mv.set(x, clamp(x + dt, 0, d)); return mv.get(x); };
+  for (const L of current.loops) { L.a = sh(L.a); L.b = sh(L.b); }
+  g.marks = (g.marks || []).map(x => x >= lo && x <= hi ? r3(x + dt) : x);
+  for (let i = i0; i < i1; i++) bs[i] = r3(bs[i] + dt);
+}
+// Siūlė tarp dūžių idx-1 ir idx: per arti – išmetam ankstesnį, per toli – įterpiam trūkstamus. Grąžina naują idx.
+function fixSeam(idx) {
+  const bs = current.grid.beats, spb = 60 / (current.grid.bpm || 120);
+  while (idx > 0 && idx < bs.length && bs[idx] - bs[idx - 1] < 0.6 * spb) { bs.splice(idx - 1, 1); idx--; }
+  if (idx > 0 && idx < bs.length) {
+    const gap = bs[idx] - bs[idx - 1], n = Math.round(gap / spb);
+    if (n > 1) { const add = []; for (let k = 1; k < n; k++) add.push(r3(bs[idx - 1] + gap * k / n)); bs.splice(idx, 0, ...add); idx += add.length; }
+  }
+  return idx;
+}
+// Nukerpa neigiamus dūžius pradžioje (pastūmus atgal)
+function dropNegative() {
+  const g = current.grid, m = metroMeter(); let drop = 0;
+  while (drop < g.beats.length && g.beats[drop] < 0) drop++;
+  if (drop) { g.beats.splice(0, drop); g.down = (((g.down - drop) % m) + m) % m; }
 }
 function gridChanged() {
   metroCancel(); cueStop();
@@ -2598,23 +2661,47 @@ function gridChanged() {
 }
 function gridSetOne() {
   if (!gridOK()) return;
-  const live = !M.paused, t = M.currentTime - (live ? 0.08 * (M.playbackRate || 1) : 0);
-  const bs = current.grid.beats, v = nearestIn(bs, t), dt = t - v;
-  gridShift(dt);
-  const nb = current.grid.beats, j = lowerBound(nb, t - 0.002), m = metroMeter();
-  current.grid.down = ((j % m) + m) % m;
+  const g = current.grid, live = !M.paused, t = r3(M.currentTime - (live ? 0.08 * (M.playbackRate || 1) : 0));
+  const m = metroMeter(), bar = spbAt(t) * m;
+  const old = (g.marks || []).length;
+  g.marks = (g.marks || []).filter(x => Math.abs(x - t) > bar * 0.9);   // šalia buvęs taškas pakeičiamas
+  const replaced = g.marks.length < old;
+  const prev = g.marks.filter(x => x < t).pop(), next = g.marks.find(x => x > t);
+  const bs = g.beats; let j = lowerBound(bs, t); if (j > 0 && (j >= bs.length || t - bs[j - 1] < bs[j] - t)) j--;
+  const dt = t - bs[j];
+  const i0 = prev !== undefined ? j : 0, i1 = next !== undefined ? Math.max(j + 1, markIdx(next)) : bs.length;
+  shiftRange(i0, i1, dt);
+  if (next !== undefined) fixSeam(markIdx(next));
+  if (prev !== undefined) fixSeam(j); else dropNegative();
+  g.marks = [...g.marks, t].sort((x, y) => x - y);
+  if (prev === undefined) { const k = markIdx(t); if (k >= 0) g.down = ((k % m) + m) % m; }   // pirmas taškas – ir fazė iki jo
   gridChanged();
-  toast('„1“ ties ' + fmt(t) + (Math.abs(dt) >= 0.0005 ? ' (tinklelis pastumtas ' + (dt > 0 ? '+' : '−') + Math.round(Math.abs(dt) * 1000) + ' ms)' : ''));
+  const ms = Math.round(Math.abs(dt) * 1000);
+  toast('📍 „1“ ties ' + fmt(t) + (ms ? ' (pastumta ' + (dt > 0 ? '+' : '−') + ms + ' ms' + (prev !== undefined ? ', nuo čia į priekį' : '') + ')' : '') + (replaced ? '. Senas taškas šalia pakeistas.' : ''));
+}
+// ◀ ▶ – atkarpa, kurioje grojimo vieta
+function gridNudge(dt) {
+  if (!gridOK()) return;
+  const g = current.grid, pos = M.currentTime, marks = g.marks || [];
+  const prev = marks.filter(x => x <= pos + 0.02).pop(), next = marks.find(x => x > pos + 0.02);
+  const i0 = prev !== undefined ? Math.max(0, markIdx(prev)) : 0, i1 = next !== undefined ? markIdx(next) : g.beats.length;
+  shiftRange(i0, i1 < 0 ? g.beats.length : i1, dt);
+  if (i0 === 0) dropNegative();
+  gridChanged();
 }
 function gridEdit(on) {
   $('gridBar').classList.toggle('hidden', !on);
-  if (on) toast('Pastatyk grojimo vietą ant tikro pirmo dūžio ir spausk „Čia 1“. ◀ ▶ stumia visą tinklelį po 10 ms.');
+  if (on) toast('Pastatyk grojimo vietą ant tikro „1“ ir spausk „Čia 1“. Kitas taškas (pvz. po bridžo) taiso tik nuo savęs į priekį. ◀ ▶ – po 10 ms.');
 }
 $('gridEditBtn').onclick = () => { closeTempo(); gridEdit(true); };
 $('gridDone').onclick = () => gridEdit(false);
 $('gridOne').onclick = gridSetOne;
-$('gridEarly').onclick = () => { if (gridOK()) gridShift(-0.01); };
-$('gridLate').onclick = () => { if (gridOK()) gridShift(0.01); };
+$('gridEarly').onclick = () => gridNudge(-0.01);
+$('gridLate').onclick = () => gridNudge(0.01);
+$('gridClear').onclick = () => {
+  if (!current.grid) return;
+  current.grid.marks = []; gridChanged(); updateAnaUI(); toast('📍 taškai išvalyti (dūžių poslinkiai liko)');
+};
 
 /* ================= Sekcijų įspėjimai balsu =================
    Kaip backtrack'ų „cue“ takelis: takte prieš sekciją balsas į ritmą sako jos pavadinimą ir „3 · 2 · 1“,
@@ -2715,7 +2802,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.4';
+const APP_VERSION = 'v10.5';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
