@@ -219,7 +219,6 @@
   <div class="tabs" id="tabs">
     <button data-f="lesson">BYTAI<span class="n"></span></button>
     <button data-f="song">KV<span class="n"></span></button>
-    <button data-f="multi">TEST<span class="n"></span></button>
   </div>
   <div class="list" id="items"></div>
   <div class="foot">
@@ -245,11 +244,11 @@
       <button id="fVideoBtn">Pasirinkti</button>
       <input type="file" id="fVideo" class="hidden">
     </div></div>
-  <div class="field hidden" id="fTracksField"><label>Takeliai (kiekvienas instrumentas atskirai)</label>
+  <div class="field hidden" id="fTracksField"><label>Įrašas arba takeliai</label>
     <div class="tracks-edit" id="fTracks"></div>
-    <button class="add-tracks" id="fAddTracks">＋ Pridėti takelius</button>
+    <button class="add-tracks" id="fAddTracks">＋ Pasirinkti failą ar takelius</button>
     <input type="file" id="fTrackFiles" class="hidden" multiple>
-    <div class="hint-s">Pvz. būgnai, bosas, gitara, vokalas. Visi to paties gabalo ir vienodo ilgio (eksportuoti nuo pačios pradžios). Galima pažymėti kelis failus iš karto.</div>
+    <div class="hint-s"><b>Vienas failas</b>: visas gabalo įrašas (mp3, m4a ar video).<br><b>Keli failai</b>: atskiri instrumentai (būgnai, bosas, gitara, vokalas…). Grojant juos galėsi įjungti, išjungti ir patildyti. Takeliai turi būti vienodo ilgio, eksportuoti nuo pačios gabalo pradžios. Galima pažymėti kelis failus iš karto.</div>
   </div>
   <div class="field"><label id="fLinkLbl">Nuoroda</label><input type="url" id="fLink" placeholder="https://..." autocapitalize="off" autocorrect="off"></div>
   <div class="field"><label>Natos / paternas</label><textarea id="fPattern" class="mono" placeholder="R L R K  R L R K" autocapitalize="characters"></textarea></div>
@@ -682,14 +681,28 @@ function show(id) {
 }
 const newLoop = (name, a = 0, b = 0, speed = 1) => ({ id: uid(), name, a, b, speed });
 const FULL_SONG = 'Visa daina';
-// Įrašų rūšys: lesson = BYTAI (fill'ai, bitai), song = KV (vienas gabalo įrašas), multi = TEST (gabalas iš kelių takelių)
-const KINDS = ['lesson', 'song', 'multi'];
-const songKind = k => k === 'song' || k === 'multi';   // abu turi sekcijas, įskaitą, garso bangą
+/* Įrašų rūšys: lesson = BYTAI (fill'ai, bitai: vienas failas), song = KV (grupės gabalas).
+   KV gabalas turi takelių sąrašą (tracks): vienas failas groja per iPhone grotuvą (kaip KV iki v7, tinka ir video),
+   du ir daugiau – per mikserį (galima įjungti / išjungti, reguliuoti garsumą). */
+const KINDS = ['lesson', 'song'];
+const songKind = k => k === 'song';
+const useMix = it => !!it && it.kind === 'song' && (it.tracks || []).length > 1;
+// Failo raktas saugykloje: seno KV gabalo failas liko po įrašo id, nauji takeliai – „id:takelio id“
+const blobKey = (it, t) => t.key || it.id + ':' + t.id;
+const migrated = new WeakSet();
 
 /* Senesnių įrašų pervedimas į naują formatą */
 function normalize(it) {
+  // v7: TEST (kelių takelių) gabalai sujungti su KV; seni KV gabalai gauna vieną takelį su esamu failu
+  if (it.kind === 'multi') {
+    it.kind = 'song'; it.order = (typeof it.order === 'number' ? it.order : 0) - 1000; migrated.add(it);
+  }
   if (!KINDS.includes(it.kind)) it.kind = 'lesson';
-  if (it.kind === 'multi' && !Array.isArray(it.tracks)) it.tracks = [];
+  if (it.kind === 'song' && !Array.isArray(it.tracks)) {
+    it.tracks = it.hasVideo ? [{ id: 'main', key: it.id, name: 'Įrašas', fileName: it.videoName || '', size: it.videoSize || 0,
+      type: it.videoType || '', vol: 1, on: true }] : [];
+    migrated.add(it);
+  }
   if (!Array.isArray(it.loops) || !it.loops.length) {
     it.loops = [newLoop(songKind(it.kind) ? FULL_SONG : 'Loop 1', it.a || 0, it.b || 0, it.speed || 1)];
     it.cur = 0;
@@ -739,7 +752,7 @@ window.addEventListener('pagehide', () => { flushSave(); });
 
 /* ================= Sąrašas ================= */
 let items = [];
-let tab = KINDS.includes(localStorage.getItem('bl-tab')) ? localStorage.getItem('bl-tab') : 'lesson';
+let tab = ['song', 'multi'].includes(localStorage.getItem('bl-tab')) ? 'song' : 'lesson';
 let sortMode = false, flashId = null;
 const byOrder = (a, b) => (a.order - b.order) || a.title.localeCompare(b.title, 'lt');
 const tabList = () => items.filter(i => i.kind === tab).sort(byOrder);
@@ -780,8 +793,9 @@ async function renderList() {
   const fresh = (await getAll()).map(normalize);
   if (tok !== renderTok) return;              // vėlesnis piešimas jau vyksta
   items = fresh;
+  for (const it of items) if (migrated.has(it)) { migrated.delete(it); await putItem(it); }   // perkėlimas įrašomas vieną kartą
   await ensureOrder();
-  const counts = { lesson: 0, song: 0, multi: 0 };
+  const counts = { lesson: 0, song: 0 };
   items.forEach(i => counts[i.kind]++);
   document.querySelectorAll('#tabs button').forEach(b => {
     b.classList.toggle('on', b.dataset.f === tab);
@@ -799,23 +813,21 @@ async function renderList() {
   $('sortBtn').classList.toggle('hidden', list.length < 2 && !sortMode);
   if (!list.length) {
     box.innerHTML = tab === 'song'
-      ? '<div class="empty"><b>Grupės gabalų dar nėra.</b><br><br>Spausk <b>＋</b> ir įkelk gabalo įrašą (mp3, m4a ar video).<br>Tada klausydamas spausk <b>„＋ Sekcija čia“</b>, kai prasideda nauja dalis: posmas, priedainis ir t. t.</div>'
-      : tab === 'multi'
-      ? '<div class="empty"><b>Kelių takelių gabalai (bandymas).</b><br><br>Spausk <b>＋</b> ir įkelk to paties gabalo takelius atskirai: būgnus, bosą, gitarą, vokalą…<br>Grojant kiekvieną galėsi įjungti, išjungti ar patildyti. Sekcijos, loop\'ai ir sulėtinimas veikia visiems takeliams kartu.</div>'
+      ? '<div class="empty"><b>Grupės gabalų dar nėra.</b><br><br>Spausk <b>＋</b> ir įkelk gabalo įrašą (mp3, m4a ar video) arba atskirus takelius: būgnus, bosą, gitarą, vokalą…<br>Tada klausydamas spausk <b>„＋ Sekcija čia“</b>, kai prasideda nauja dalis: posmas, priedainis ir t. t.</div>'
       : '<div class="empty"><b>Sąrašas tuščias.</b><br><br>Spausk <b>＋</b> ir pridėk pirmą fill\'ą ar bitą:<br>pavadinimą, video iš telefono ir paterną.</div>';
     return;
   }
   box.innerHTML = list.map((i, idx) => {
     const meta = [], song = songKind(i.kind);
     if (song && i.duration) meta.push(fmtShort(i.duration));
-    if (i.kind === 'multi' && i.tracks.length) meta.push(plural(i.tracks.length, 'takelis', 'takeliai', 'takelių'));
+    if (useMix(i)) meta.push(plural(i.tracks.length, 'takelis', 'takeliai', 'takelių'));
     meta.push(ago(i.lastPlayed));
     if (i.plays) meta.push(i.plays + '×');
     if (song) { if (i.loops.length > 1) meta.push(plural(i.loops.length, 'sekcija', 'sekcijos', 'sekcijų')); }
     else if (i.loops.length > 1) meta.push(plural(i.loops.length, 'loop\'as', 'loop\'ai', 'loop\'ų'));
     let th = '';
     if (i.hasVideo) th = i.thumb ? `<div class="thumb" style="background-image:url(${i.thumb})"></div>`
-      : (i.kind === 'multi' ? '<div class="thumb song">🎚️</div>' : i.kind === 'song' ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
+      : (useMix(i) ? '<div class="thumb song">🎚️</div>' : i.kind === 'song' ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
     const mv = sortMode ? `<div class="mv">
         <button data-mv="top" ${idx === 0 ? 'disabled' : ''} aria-label="Į viršų">⤒</button>
         <button data-mv="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Aukštyn">▲</button>
@@ -878,7 +890,7 @@ $('importFile').onchange = async e => {
     for (const it of data.items) {
       if (!it || !it.id || have.has(it.id)) continue;
       it.hasVideo = false; delete it.thumb; delete it.videoSize;
-      if (it.kind === 'multi') it.tracks = [];   // takelių failų kopijoje nėra
+      if (it.kind === 'song' || it.kind === 'multi') it.tracks = [];   // failų kopijoje nėra
       await putItem(normalize(it)); n++;
     }
     toast('Atkurta įrašų: ' + n + ' (failus reikės pridėti iš naujo, loop\'ai ir sekcijos liks)');
@@ -936,7 +948,7 @@ function renderEditTracks() {
       <span class="ts">${t.file ? 'naujas, ' : ''}${size(t.size || 0)}</span>
       <button aria-label="Pašalinti">✕</button>
     </div>`).join('');
-  $('fAddTracks').textContent = editTracks.length ? '＋ Pridėti dar takelių' : '＋ Pridėti takelius';
+  $('fAddTracks').textContent = editTracks.length ? '＋ Pridėti dar takelių' : '＋ Pasirinkti failą ar takelius';
 }
 $('fTracks').addEventListener('input', e => {
   const r = e.target.closest('.trow'); if (!r || e.target.tagName !== 'INPUT') return;
@@ -946,7 +958,7 @@ $('fTracks').addEventListener('input', e => {
 $('fTracks').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const [t] = editTracks.splice(+b.closest('.trow').dataset.i, 1);
-  if (!t.file) removedTracks.push(t.id);
+  if (!t.file) removedTracks.push(t);
   renderEditTracks();
 });
 $('fAddTracks').onclick = () => $('fTrackFiles').click();
@@ -975,19 +987,19 @@ $('fTrackFiles').onchange = e => {
 
 function openEdit(it, ret) {
   editReturn = ret || 'list';
-  const kind = it ? it.kind : tab, song = songKind(kind), multi = kind === 'multi';
+  const kind = it ? it.kind : tab, song = songKind(kind);
   // naujas įrašas atsiduria sąrašo viršuje
   const minOrder = Math.min(0, ...items.filter(i => i.kind === kind).map(i => i.order || 0));
   editing = it ? { ...it } : { id: uid(), kind, order: minOrder - 1, title: '', link: '', pattern: '', notes: '',
     hasVideo: false, loops: [newLoop(song ? FULL_SONG : 'Loop 1')], cur: 0, mirror: false, loop: true,
-    plays: 0, lastPlayed: 0, created: Date.now(), ...(multi ? { tracks: [] } : {}) };
+    plays: 0, lastPlayed: 0, created: Date.now(), ...(song ? { tracks: [] } : {}) };
   pendingVideo = null;
-  editTracks = multi ? (editing.tracks || []).map(t => ({ ...t })) : [];
+  editTracks = song ? (editing.tracks || []).map(t => ({ ...t })) : [];
   removedTracks = [];
-  $('fFileField').classList.toggle('hidden', multi);
-  $('fTracksField').classList.toggle('hidden', !multi);
-  if (multi) renderEditTracks();
-  $('editTitle').textContent = it ? 'Redaguoti' : (multi ? 'Naujas kelių takelių gabalas' : song ? 'Naujas gabalas' : 'Naujas fill\'as ar bitas');
+  $('fFileField').classList.toggle('hidden', song);
+  $('fTracksField').classList.toggle('hidden', !song);
+  if (song) renderEditTracks();
+  $('editTitle').textContent = it ? 'Redaguoti' : (song ? 'Naujas gabalas' : 'Naujas fill\'as ar bitas');
   $('fTitle').placeholder = song ? 'pvz. Gabalo pavadinimas' : 'pvz. Tom\'ų fill\'as 16-inės';
   $('fFileLbl').textContent = song ? 'Įrašas (garso ar video failas)' : 'Video (arba garso failas)';
   $('fLinkLbl').textContent = song ? 'Nuoroda (pvz. demo, Drive)' : 'Nuoroda (reelsas, YouTube)';
@@ -1022,13 +1034,13 @@ $('saveBtn').onclick = async () => {
   it.link = $('fLink').value.trim();
   it.pattern = $('fPattern').value.replace(/\s+$/, '');
   it.notes = $('fNotes').value.trim();
-  const multi = it.kind === 'multi', newTracks = multi ? editTracks.filter(t => t.file) : [];
+  const song = it.kind === 'song', newTracks = song ? editTracks.filter(t => t.file) : [];
   let removed = [];
   $('saveBtn').disabled = true;
   $('saveBtn').textContent = newVideo || newTracks.length ? 'Saugomi failai…' : 'Saugoma…';
   try {
-    if (multi) {
-      for (const t of newTracks) await putVideo(trackKey(it.id, t.id), t.file);
+    if (song) {
+      for (const t of newTracks) await putVideo(blobKey(it, t), t.file);
       it.tracks = editTracks.map(({ file, ...t }) => ({ ...t, name: (t.name || '').trim() || 'Takelis' }));
       it.hasVideo = it.tracks.length > 0;
       it.videoSize = it.tracks.reduce((s, t) => s + (t.size || 0), 0);
@@ -1042,7 +1054,7 @@ $('saveBtn').onclick = async () => {
       if (hadVideo) { it.loops = [newLoop(songKind(it.kind) ? FULL_SONG : 'Loop 1')]; it.cur = 0; }
     }
     await putItem(it);
-    for (const id of removed) await delVideo(trackKey(it.id, id)).catch(() => {});
+    for (const t of removed) await delVideo(blobKey(it, t)).catch(() => {});
     removedTracks = [];
   } catch (err) {
     toast(err && err.name === 'QuotaExceededError' ? 'Telefone nebeužtenka vietos šiam failui' : 'Nepavyko išsaugoti: ' + (err && err.name || 'klaida'));
@@ -1055,10 +1067,10 @@ $('saveBtn').onclick = async () => {
   openPlayer(it, !!newVideo || editReturn === 'player');
 };
 $('delBtn').onclick = async () => {
-  if (!confirm('Ištrinti „' + editing.title + '“ kartu su ' + (editing.kind === 'multi' ? 'takeliais?' : 'failu?'))) return;
+  if (!confirm('Ištrinti „' + editing.title + '“ kartu su ' + (useMix(editing) ? 'takeliais?' : 'failu?'))) return;
   dropSave(editing.id);
   await delItem(editing.id); await delVideo(editing.id);
-  for (const t of editing.tracks || []) await delVideo(trackKey(editing.id, t.id)).catch(() => {});
+  for (const t of editing.tracks || []) await delVideo(blobKey(editing, t)).catch(() => {});
   if (mix.sig.startsWith(editing.id + '|')) mix.unload();
   current = null; unloadVideo();
   show('list'); renderList(); toast('Ištrinta');
@@ -1076,7 +1088,6 @@ const isSong = () => !!current && songKind(current.kind);
 /* ================= Kelių takelių grotuvas (TEST) =================
    Elgiasi kaip <video> (currentTime, play, pause, playbackRate, įvykiai), todėl visas grotuvo kodas
    (sekcijos, loop'ai, laiko juosta, įskaita) veikia be pakeitimų. Garsą maišo AudioWorklet (žr. mixerCode). */
-const trackKey = (id, tid) => id + ':' + tid;
 const trackSig = it => it.id + '|' + (it.tracks || []).map(t => t.id).join(',');
 const trackGain = t => t.on === false ? 0 : Math.pow(t.vol == null ? 1 : t.vol, 2);   // slankiklis „pagal ausį“
 function toI16(f) {
@@ -1176,7 +1187,7 @@ class MixPlayer extends EventTarget {
     for (let k = 0; k < list.length; k++) {
       const t = list[k];
       progress(k + 1, list.length);
-      const blob = await getVideo(trackKey(it.id, t.id));
+      const blob = await getVideo(blobKey(it, t));
       if (tok !== openTok) return null;
       if (!blob) { missing++; continue; }
       let audio;
@@ -1229,7 +1240,7 @@ function setAudioMode(on) {
 }
 async function openPlayer(it, reload = true) {
   normalize(it);
-  const multi = it.kind === 'multi';
+  const multi = useMix(it);
   if (multi) audioCtx();                     // garsas įjungiamas dar paspaudimo metu (iPhone to reikalauja)
   const same = current && current.id === it.id && !reload && (multi ? mix.dur > 0 && mix.sig === trackSig(it) : !!objUrl);
   const tok = ++openTok;
@@ -1239,8 +1250,8 @@ async function openPlayer(it, reload = true) {
   if (!multi && mix.sig) mix.unload();       // atlaisvinam atmintį, kai grojamas paprastas įrašas
   const song = isSong();
   $('mixer').classList.toggle('hidden', !multi);
-  $('novideoTxt').textContent = multi ? 'Šitam gabalui dar nėra takelių.' : 'Šitam įrašui dar nėra failo.';
-  $('pAddVideo').textContent = multi ? 'Pridėti takelius' : 'Pridėti failą';
+  $('novideoTxt').textContent = song ? 'Šitam gabalui dar nėra įrašo.' : 'Šitam įrašui dar nėra failo.';
+  $('pAddVideo').textContent = song ? 'Pridėti įrašą ar takelius' : 'Pridėti failą';
   $('pTitle').textContent = it.title;
   $('pPattern').textContent = it.pattern || '';
   $('pNotes').textContent = it.notes || '';
@@ -1257,14 +1268,17 @@ async function openPlayer(it, reload = true) {
   unloadVideo();
   if (multi) return openMulti(it, tok);
   let blob = null;
-  try { blob = it.hasVideo ? await getVideo(it.id) : null; } catch { toast('Nepavyko atidaryti failo'); }
+  // KV gabalas su vienu takeliu groja per iPhone grotuvą (greitas startas, geresnis sulėtinimas, tinka video)
+  const one = it.kind === 'song' ? it.tracks[0] : null;
+  try { blob = it.kind === 'song' ? (one ? await getVideo(blobKey(it, one)) : null) : (it.hasVideo ? await getVideo(it.id) : null); }
+  catch { toast('Nepavyko atidaryti failo'); }
   if (tok !== openTok) return;               // spėjo atidaryti kitą įrašą
   $('stage').classList.toggle('hidden', !blob);
   $('controls').classList.toggle('hidden', !blob);
   $('novideo').classList.toggle('hidden', !!blob);
   if (!blob) return;
   if (!it.videoSize && blob.size) { it.videoSize = blob.size; saveSoon(); }
-  setAudioMode(/^audio\//.test(blob.type || it.videoType || ''));
+  setAudioMode(/^audio\//.test(blob.type || (one ? one.type : it.videoType) || ''));
   $('waveMsg').textContent = '';
   objUrl = URL.createObjectURL(blob);
   video.src = objUrl;
@@ -1321,7 +1335,7 @@ async function openMulti(it, tok) {
 
 /* Mikseris: kiekvieną takelį galima įjungti / išjungti ir patildyti */
 function renderMixer() {
-  if (!current || current.kind !== 'multi') return;
+  if (!useMix(current)) return;
   const ts = current.tracks, anyOff = ts.some(t => t.on === false);
   $('mixer').innerHTML = `<div class="mt"><span>Takeliai: bakstelk, kad įjungtum / išjungtum</span>${anyOff ? '<button data-all="1">Visi</button>' : ''}</div>` +
     ts.map(t => `
@@ -1957,7 +1971,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v6';
+const APP_VERSION = 'v7';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
