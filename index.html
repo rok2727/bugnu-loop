@@ -201,7 +201,7 @@
       <div class="thumb" id="fThumb"></div>
       <div class="info" id="fVideoInfo">Nėra failo</div>
       <button id="fVideoBtn">Pasirinkti</button>
-      <input type="file" id="fVideo" accept="video/*" class="hidden">
+      <input type="file" id="fVideo" class="hidden">
     </div></div>
   <div class="field"><label id="fLinkLbl">Nuoroda</label><input type="url" id="fLink" placeholder="https://..." autocapitalize="off" autocorrect="off"></div>
   <div class="field"><label>Natos / paternas</label><textarea id="fPattern" class="mono" placeholder="R L R K  R L R K" autocapitalize="characters"></textarea></div>
@@ -535,6 +535,7 @@ $('importFile').onchange = async e => {
 
 /* ================= Redagavimas ================= */
 let editing = null, pendingVideo = null, editReturn = 'list';
+const MEDIA_EXT = /\.(mp3|m4a|aac|wav|aif|aiff|caf|flac|ogg|mp4|m4v|mov|webm)$/i;
 
 function seg(id, val) {
   document.querySelectorAll('#' + id + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === String(val)));
@@ -555,8 +556,7 @@ function openEdit(it, ret) {
   pendingVideo = null;
   $('editTitle').textContent = it ? 'Redaguoti' : (song ? 'Naujas gabalas' : 'Naujas fill\'as ar bitas');
   $('fTitle').placeholder = song ? 'pvz. Gabalo pavadinimas' : 'pvz. Tom\'ų fill\'as 16-inės';
-  $('fFileLbl').textContent = song ? 'Įrašas (garso ar video failas)' : 'Video';
-  $('fVideo').accept = song ? 'audio/*,video/*' : 'video/*';
+  $('fFileLbl').textContent = song ? 'Įrašas (garso ar video failas)' : 'Video (arba garso failas)';
   $('fLinkLbl').textContent = song ? 'Nuoroda (pvz. demo, Drive)' : 'Nuoroda (reelsas, YouTube)';
   $('fNotes').placeholder = song ? 'pvz. tonacija, tempas, kas groja intro' : 'pvz. tempas 90, akcentai ant 1 ir 3';
   $('fTitle').value = editing.title; $('fLink').value = editing.link || '';
@@ -574,7 +574,16 @@ function openEdit(it, ret) {
 $('fVideoBtn').onclick = () => $('fVideo').click();
 $('fVideo').onchange = e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  pendingVideo = f;
+  // Be „accept“ apribojimo, nes iPhone su juo kartais neleidžia pažymėti mp3. Tikrinam patys.
+  if (!/^(audio|video)\//.test(f.type) && !MEDIA_EXT.test(f.name)) {
+    toast('Šito failo groti negalima. Tinka mp3, m4a, wav, aac, mp4, mov.');
+    return;
+  }
+  // Jei telefonas nepateikė failo tipo, nustatom pagal plėtinį (kitaip Safari gali negroti)
+  const TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff',
+    caf: 'audio/x-caf', flac: 'audio/flac', ogg: 'audio/ogg', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  pendingVideo = f.type ? f : new File([f], f.name, { type: TYPES[ext] || '' });
   $('fVideoInfo').innerHTML = '<b>' + esc(f.name) + '</b>' + size(f.size) + ', bus išsaugotas';
   $('fThumb').classList.add('hidden');
   $('fVideoBtn').textContent = 'Pakeisti';
