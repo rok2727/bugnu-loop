@@ -219,6 +219,7 @@
   <div class="tabs" id="tabs">
     <button data-f="lesson">BYTAI<span class="n"></span></button>
     <button data-f="song">KV<span class="n"></span></button>
+    <button data-f="pmr">PMR<span class="n"></span></button>
   </div>
   <div class="list" id="items"></div>
   <div class="foot">
@@ -681,12 +682,13 @@ function show(id) {
 }
 const newLoop = (name, a = 0, b = 0, speed = 1) => ({ id: uid(), name, a, b, speed });
 const FULL_SONG = 'Visa daina';
-/* Įrašų rūšys: lesson = BYTAI (fill'ai, bitai: vienas failas), song = KV (grupės gabalas).
+/* Įrašų rūšys: lesson = BYTAI (fill'ai, bitai: vienas failas), song = KV (Kosminio Vandens gabalai),
+   pmr = PMR (gabalai su Pauliumi ir Maksimu). KV ir PMR veikia vienodai.
    KV gabalas turi takelių sąrašą (tracks): vienas failas groja per iPhone grotuvą (kaip KV iki v7, tinka ir video),
    du ir daugiau – per mikserį (galima įjungti / išjungti, reguliuoti garsumą). */
-const KINDS = ['lesson', 'song'];
-const songKind = k => k === 'song';
-const useMix = it => !!it && it.kind === 'song' && (it.tracks || []).length > 1;
+const KINDS = ['lesson', 'song', 'pmr'];
+const songKind = k => k === 'song' || k === 'pmr';
+const useMix = it => !!it && songKind(it.kind) && (it.tracks || []).length > 1;
 // Failo raktas saugykloje: seno KV gabalo failas liko po įrašo id, nauji takeliai – „id:takelio id“
 const blobKey = (it, t) => t.key || it.id + ':' + t.id;
 const migrated = new WeakSet();
@@ -698,7 +700,7 @@ function normalize(it) {
     it.kind = 'song'; it.order = (typeof it.order === 'number' ? it.order : 0) - 1000; migrated.add(it);
   }
   if (!KINDS.includes(it.kind)) it.kind = 'lesson';
-  if (it.kind === 'song' && !Array.isArray(it.tracks)) {
+  if (songKind(it.kind) && !Array.isArray(it.tracks)) {
     it.tracks = it.hasVideo ? [{ id: 'main', key: it.id, name: 'Įrašas', fileName: it.videoName || '', size: it.videoSize || 0,
       type: it.videoType || '', vol: 1, on: true }] : [];
     migrated.add(it);
@@ -752,7 +754,7 @@ window.addEventListener('pagehide', () => { flushSave(); });
 
 /* ================= Sąrašas ================= */
 let items = [];
-let tab = ['song', 'multi'].includes(localStorage.getItem('bl-tab')) ? 'song' : 'lesson';
+let tab = { song: 'song', multi: 'song', pmr: 'pmr' }[localStorage.getItem('bl-tab')] || 'lesson';
 let sortMode = false, flashId = null;
 const byOrder = (a, b) => (a.order - b.order) || a.title.localeCompare(b.title, 'lt');
 const tabList = () => items.filter(i => i.kind === tab).sort(byOrder);
@@ -795,7 +797,7 @@ async function renderList() {
   items = fresh;
   for (const it of items) if (migrated.has(it)) { migrated.delete(it); await putItem(it); }   // perkėlimas įrašomas vieną kartą
   await ensureOrder();
-  const counts = { lesson: 0, song: 0 };
+  const counts = { lesson: 0, song: 0, pmr: 0 };
   items.forEach(i => counts[i.kind]++);
   document.querySelectorAll('#tabs button').forEach(b => {
     b.classList.toggle('on', b.dataset.f === tab);
@@ -812,8 +814,8 @@ async function renderList() {
   $('sortBtn').textContent = sortMode ? 'Baigta' : '↕ Rikiuoti';
   $('sortBtn').classList.toggle('hidden', list.length < 2 && !sortMode);
   if (!list.length) {
-    box.innerHTML = tab === 'song'
-      ? '<div class="empty"><b>Grupės gabalų dar nėra.</b><br><br>Spausk <b>＋</b> ir įkelk gabalo įrašą (mp3, m4a ar video) arba atskirus takelius: būgnus, bosą, gitarą, vokalą…<br>Tada klausydamas spausk <b>„＋ Sekcija čia“</b>, kai prasideda nauja dalis: posmas, priedainis ir t. t.</div>'
+    box.innerHTML = songKind(tab)
+      ? '<div class="empty"><b>' + (tab === 'pmr' ? 'PMR' : 'Grupės') + ' gabalų dar nėra.</b><br><br>Spausk <b>＋</b> ir įkelk gabalo įrašą (mp3, m4a ar video) arba atskirus takelius: būgnus, bosą, gitarą, vokalą…<br>Tada klausydamas spausk <b>„＋ Sekcija čia“</b>, kai prasideda nauja dalis: posmas, priedainis ir t. t.</div>'
       : '<div class="empty"><b>Sąrašas tuščias.</b><br><br>Spausk <b>＋</b> ir pridėk pirmą fill\'ą ar bitą:<br>pavadinimą, video iš telefono ir paterną.</div>';
     return;
   }
@@ -827,7 +829,7 @@ async function renderList() {
     else if (i.loops.length > 1) meta.push(plural(i.loops.length, 'loop\'as', 'loop\'ai', 'loop\'ų'));
     let th = '';
     if (i.hasVideo) th = i.thumb ? `<div class="thumb" style="background-image:url(${i.thumb})"></div>`
-      : (useMix(i) ? '<div class="thumb song">🎚️</div>' : i.kind === 'song' ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
+      : (useMix(i) ? '<div class="thumb song">🎚️</div>' : song ? '<div class="thumb song">🎵</div>' : '<div class="thumb">🎬</div>');
     const mv = sortMode ? `<div class="mv">
         <button data-mv="top" ${idx === 0 ? 'disabled' : ''} aria-label="Į viršų">⤒</button>
         <button data-mv="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Aukštyn">▲</button>
@@ -890,7 +892,7 @@ $('importFile').onchange = async e => {
     for (const it of data.items) {
       if (!it || !it.id || have.has(it.id)) continue;
       it.hasVideo = false; delete it.thumb; delete it.videoSize;
-      if (it.kind === 'song' || it.kind === 'multi') it.tracks = [];   // failų kopijoje nėra
+      if (songKind(it.kind) || it.kind === 'multi') it.tracks = [];   // failų kopijoje nėra
       await putItem(normalize(it)); n++;
     }
     toast('Atkurta įrašų: ' + n + ' (failus reikės pridėti iš naujo, loop\'ai ir sekcijos liks)');
@@ -1034,7 +1036,7 @@ $('saveBtn').onclick = async () => {
   it.link = $('fLink').value.trim();
   it.pattern = $('fPattern').value.replace(/\s+$/, '');
   it.notes = $('fNotes').value.trim();
-  const song = it.kind === 'song', newTracks = song ? editTracks.filter(t => t.file) : [];
+  const song = songKind(it.kind), newTracks = song ? editTracks.filter(t => t.file) : [];
   let removed = [];
   $('saveBtn').disabled = true;
   $('saveBtn').textContent = newVideo || newTracks.length ? 'Saugomi failai…' : 'Saugoma…';
@@ -1269,8 +1271,8 @@ async function openPlayer(it, reload = true) {
   if (multi) return openMulti(it, tok);
   let blob = null;
   // KV gabalas su vienu takeliu groja per iPhone grotuvą (greitas startas, geresnis sulėtinimas, tinka video)
-  const one = it.kind === 'song' ? it.tracks[0] : null;
-  try { blob = it.kind === 'song' ? (one ? await getVideo(blobKey(it, one)) : null) : (it.hasVideo ? await getVideo(it.id) : null); }
+  const one = songKind(it.kind) ? it.tracks[0] : null;
+  try { blob = songKind(it.kind) ? (one ? await getVideo(blobKey(it, one)) : null) : (it.hasVideo ? await getVideo(it.id) : null); }
   catch { toast('Nepavyko atidaryti failo'); }
   if (tok !== openTok) return;               // spėjo atidaryti kitą įrašą
   $('stage').classList.toggle('hidden', !blob);
@@ -1971,7 +1973,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v7';
+const APP_VERSION = 'v7.1';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
