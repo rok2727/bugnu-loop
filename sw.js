@@ -1,5 +1,5 @@
 // Būgnų loop'as: offline cache. Video failai saugomi IndexedDB, ne čia.
-const V = 'bugnu-loop-202612061223';
+const V = 'bugnu-loop-202612061306';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
