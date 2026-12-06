@@ -2258,7 +2258,10 @@ function startCountIn() {
     // paskutiniame įskaitos takte balsas: sekcijos pavadinimas ir „3 · 2 · 1“
     const m = metroMeter(), S = current.loops[loopOn() ? current.cur : sectionAt(M.currentTime)];
     const name = S && Math.abs(M.currentTime - S.a) < 0.3 ? cueWord(S.name) : null;
-    if (beats >= m) cueWords(name, m).forEach((f, k) => { if (f) nodes.push(playCue(f, t0 + (beats - m + k) * iv, iv)); });
+    if (beats >= m) {
+      const T = []; for (let k = 0; k < m; k++) T.push(t0 + (beats - m + k) * iv);
+      cueSeq(name, T, t0 + beats * iv).forEach(x => nodes.push(playCue(x.f, x.t, x.room)));
+    }
   }
   if (metro) startMetro(t0 + beats * iv);    // per įskaitą metronomas tyli (kad klikai nesidubliuotų), po jos tęsia nuo „1“
   if (M === mix) {
@@ -2362,8 +2365,11 @@ function spbAt(t) {
 // m dūžių prieš S: tinklelio dūžiai, jei S yra ant dūžio, kitaip skaičiuojant nuo S pagal tempą
 function beatsBefore(S, m) {
   if (gridOK()) {
-    const bs = current.grid.beats, j = lowerBound(bs, S - 0.1);
-    if (j < bs.length && j >= m && Math.abs(bs[j] - S) < 0.1) return bs.slice(j - m, j);
+    // tinklelis naudojamas tik jei jo tempas sutampa su nustatytu BPM; jei analizė rado 2× greitesnį – imam kas antrą dūžį
+    // (anksčiau imdavo bet kokį – balsas būdavo suspaustas į pusę takto ir pagreitintas)
+    const bs = current.grid.beats, j = lowerBound(bs, S - 0.1), q = current.grid.bpm / (current.bpm || 120);
+    const st = Math.abs(q - 1) < 0.04 ? 1 : Math.abs(q - 2) < 0.08 ? 2 : 0;
+    if (st && j < bs.length && j >= m * st && Math.abs(bs[j] - S) < 0.1) { const out = []; for (let k = m; k >= 1; k--) out.push(bs[j - k * st]); return out; }
   }
   const spb = spbAt(S), out = [];
   for (let k = m; k >= 1; k--) out.push(S - k * spb);
@@ -2515,12 +2521,25 @@ function cueWord(name) {
 }
 // Takto žodžiai: [pavadinimas, 3, 2, 1] (3/4 taktui [pavadinimas, 2, 1])
 function cueWords(name, m) { const w = [name]; for (let k = m - 1; k >= 1; k--) w.push('n' + k); return w; }
+const CUE_MAX = 1.2;   // daugiausiai tiek kartų žodis pagreitinamas (daugiau – skamba kaip „voveriukas“)
+// Kada ir kiek laiko kiekvienam žodžiui: T – takto dūžių laikai (garso laikrodžiu), E – sekcijos pradžia.
+// Ilgas žodis (pvz. „Pre-chorus“), netelpantis į vieną dūžį, gauna du dūžius, o „3“ praleidžiamas: „Pre-chorus · 2 · 1“.
+function cueSeq(name, T, E) {
+  const m = T.length, end = k => k + 1 < m ? T[k + 1] : E, b = name && cueBufs && cueBufs[name];
+  const skip = b && m >= 3 && b.dur / ((end(0) - T[0]) * 0.92) > CUE_MAX ? 1 : -1;
+  const out = [];
+  cueWords(name, m).forEach((f, k) => {
+    if (!f || k === skip) return;
+    out.push({ f, k, t: T[k], room: (k === 0 && skip === 1 ? end(1) : end(k)) - T[k] });
+  });
+  return out;
+}
 function playCue(f, t, room) {
   const b = cueBufs && cueBufs[f]; if (!b || !actx) return null;
   const s = actx.createBufferSource(), g = actx.createGain();
   s.buffer = b.a; g.gain.value = b.gain * fxGain('voice');
-  // greitame tempe žodis truputį pagreitinamas, kad tilptų į dūžį (ne daugiau kaip 1.5×)
-  s.playbackRate.value = clamp(b.dur / (room * 0.92), 1, 1.5);
+  // greitame tempe žodis truputį pagreitinamas, kad tilptų į dūžį (ne daugiau kaip CUE_MAX)
+  s.playbackRate.value = clamp(b.dur / (room * 0.92), 1, CUE_MAX);
   s.connect(g); g.connect(actx.destination);
   s.start(Math.max(t, actx.currentTime), b.off);
   const x = { o: s, g, t };
@@ -2552,13 +2571,12 @@ function cueTick() {
   }
   const bt = beatsBefore(S, m);                          // dūžiai (dainos laiku) takte prieš sekciją
   if ((bt[0] - pos) / r > 0.4) return;                   // dar toli
-  cueWords(cueWord(name), m).forEach((f, k) => {
-    if (!f) return;
-    const t = now + (bt[k] - pos) / r, iv = ((k + 1 < m ? bt[k + 1] : S) - bt[k]) / r;
+  const T = bt.map(b => now + (b - pos) / r);
+  cueSeq(cueWord(name), T, now + (S - pos) / r).forEach(({ f, k, t, room }) => {
     if (t < now - 0.01 || t > now + 0.3) return;       // praėjo arba dar anksti
     const prev = cueSched.get(f + k);
     if (prev !== undefined && Math.abs(prev - t) < 0.4) return;   // jau suplanuotas
-    cueSched.set(f + k, t); playCue(f, t, iv);
+    cueSched.set(f + k, t); playCue(f, t, room);
   });
 }
 setInterval(cueTick, 50);
@@ -2568,7 +2586,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v9.4';
+const APP_VERSION = 'v9.5';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
