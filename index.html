@@ -128,8 +128,6 @@
   .chip.on { background: var(--accent); color: #1a1000; font-weight: 600; }
   .chip.on::after { content: " ▾"; font-size: 11px; opacity: .75; }
   .chip.add { color: var(--accent); font-weight: 600; background: transparent; border: 1px dashed var(--line); }
-  .chip.multi { color: var(--dim); background: transparent; border: 1px solid var(--line); }
-  .chip.multi.sel { color: #141414; background: var(--accent); border-color: var(--accent); font-weight: 600; }
 
   .timeline { position: relative; height: 54px; margin: 8px 14px 0; touch-action: none; }
   .timeline .track { position: absolute; left: 0; right: 0; top: 22px; height: 10px; border-radius: 5px; background: var(--panel2); }
@@ -178,17 +176,18 @@
   .sheet button { padding: 15px; font-size: 16px; }
   .sheet button.danger { background: var(--panel2); }
   .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 4px; }
-  .songbar { display: flex; gap: 6px; margin: 8px 14px 0; }
-  .songbar button { flex: 1; font-size: 13px; padding: 9px 4px; white-space: nowrap; }
+  .songbar { display: flex; gap: 5px; margin: 8px 14px 0; }
+  /* v9.4: pločiai pagal turinį, kad su „⇔ Kelios“ tilptų ir 375 px ekrane */
+  .songbar button { flex: 1 1 auto; font-size: 12px; padding: 9px 3px; white-space: nowrap; }
   .songbar button.on { background: var(--blue); color: #001428; font-weight: 600; }
   /* Įskaitos mygtukas: skaičiukai 1 2 3 4 didėja (kaip Logic) */
-  .songbar #countBtn { flex: 0 0 62px; padding: 4px 0; }
-  .songbar #cueBtn { flex: 0 0 44px; padding: 0; display: grid; place-items: center; }
+  .songbar #countBtn { flex: 0 0 54px; padding: 4px 0; }
+  .songbar #cueBtn { flex: 0 0 40px; padding: 0; display: grid; place-items: center; }
   .cue-ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   /* Metronomas: kairė dalis įjungia / išjungia, dešinė atidaro nustatymus */
-  .songbar .metro-grp { flex: 1.15; display: flex; gap: 2px; min-width: 0; }
+  .songbar .metro-grp { flex: 1 1 auto; display: flex; gap: 2px; min-width: 0; }
   .songbar .metro-grp #tempoBtn { border-radius: 12px 4px 4px 12px; }
-  .songbar #tempoSet { flex: 0 0 40px; padding: 0; display: grid; place-items: center; border-radius: 4px 12px 12px 4px; }
+  .songbar #tempoSet { flex: 0 0 34px; padding: 0; display: grid; place-items: center; border-radius: 4px 12px 12px 4px; }
   .sliders { width: 20px; height: 20px; fill: var(--panel2); stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .ci { display: inline-flex; align-items: baseline; gap: 1px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .ci i { font-style: normal; }
@@ -321,6 +320,7 @@
     <div class="loops" id="loops"></div>
     <div class="songbar hidden" id="songbar">
       <button id="waveZoomBtn">🔍 Tik sekcija</button>
+      <button id="multiBtn" aria-label="Kelios sekcijos iš eilės">⇔ Kelios</button>
       <button id="cueBtn" aria-label="Sekcijų įspėjimai balsu"><svg class="cue-ico" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M5 4.5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4.5 3.8v-3.8H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/><path d="M8.5 9v3M12 7.8v5.4M15.5 9.4v2.2"/></svg></button>
       <button id="countBtn" aria-label="Įskaita"><span class="ci"><i>1</i><i>2</i><i>3</i><i>4</i></span></button>
@@ -1846,9 +1846,10 @@ function deleteSection() {
 /* ================= Loop'ų / sekcijų mygtukai ================= */
 function renderLoops() {
   const song = isSong();
-  // „⇔ Kelios“ – pirmas, kad visada matytųsi
-  $('loops').innerHTML = (song && current.loops.length > 1 ? `<button class="chip multi${multiSel ? ' sel' : ''}" data-multi="1">⇔ Kelios</button>` : '') +
-    current.loops.map((L, i) => {
+  // „⇔ Kelios“ – songbar'e šalia „Tik sekcija“ (kad nereiktų stumdyti sekcijų eilės)
+  $('multiBtn').classList.toggle('hidden', !(song && current.loops.length > 1));
+  $('multiBtn').classList.toggle('on', multiSel);
+  $('loops').innerHTML = current.loops.map((L, i) => {
     let st = '';
     const sel = song ? inRange(i) : i === current.cur;
     if (song) { const c = secColor(L.name); st = sel ? `background:${c};color:#141414` : `background:${rgba(c, .16)};color:${c}`; }
@@ -1881,11 +1882,6 @@ function addLoop() {
 $('loops').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.add) { multiSel = false; return addLoop(); }
-  if (b.dataset.multi) {
-    multiSel = !multiSel; multiAnchor = current.cur;
-    if (multiSel) toast('Bakstelėk kitą sekciją: užsiloopins viskas nuo „' + curLoop().name + '“ iki jos');
-    renderLoops(); return;
-  }
   const i = +b.dataset.i;
   if (multiSel) {
     // kelios sekcijos iš eilės: nuo pradinės iki bakstelėtos (viskas tarp jų įeina)
@@ -2163,6 +2159,11 @@ function updateSongbar() {
   $('metroToggle').textContent = metro ? '■ Išjungti metronomą' : '▶ Įjungti metronomą';
   $('metroToggle').classList.toggle('on', !!metro);
 }
+$('multiBtn').onclick = () => {
+  multiSel = !multiSel; multiAnchor = current.cur;
+  if (multiSel) toast('Bakstelėk kitą sekciją: užsiloopins viskas nuo „' + curLoop().name + '“ iki jos');
+  renderLoops();
+};
 $('waveZoomBtn').onclick = () => {
   waveZoom = !waveZoom; localStorage.setItem('bl-wavezoom', waveZoom ? '1' : '0');
   updateSongbar(); drawWave(); syncUI();
@@ -2567,7 +2568,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v9.3';
+const APP_VERSION = 'v9.4';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
