@@ -163,6 +163,13 @@
   .gridbar #gridDone { flex: 0 0 44px; }
 
   .ab { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 14px 0; }
+  .abhead { display: flex; gap: 8px; margin: 10px 14px 0; }
+  .abhead button { padding: 8px 12px; font-size: 13px; }
+  .abhead #lockBtn { flex: 1; }
+  .abhead #lockBtn.on { background: rgba(80, 200, 120, .18); color: #5fd38a; font-weight: 600; }
+  .abhead #undoBtn:disabled { opacity: .35; }
+  .ab.hidden { display: none; }
+  .timeline.locked .h { display: none; }
   .abbox { background: var(--panel); border-radius: 12px; padding: 8px; }
   .abbox .lbl { font-size: 12px; color: var(--dim); text-align: center; }
   .abbox .val { font-size: 20px; font-weight: 600; text-align: center; margin: 2px 0 6px; }
@@ -376,6 +383,10 @@
       <button id="gridDone" aria-label="Baigti taisyti tinklelį">✓</button>
     </div>
 
+    <div class="abhead">
+      <button id="lockBtn" aria-label="Užrakinti ribas">🔓 Ribos atrakintos</button>
+      <button id="undoBtn" aria-label="Atšaukti paskutinį ribų pakeitimą" disabled>↶ Atšaukti</button>
+    </div>
     <div class="ab">
       <div class="abbox">
         <div class="lbl" id="lblA">Loop'o pradžia</div>
@@ -1509,6 +1520,7 @@ async function openPlayer(it, reload = true) {
   video.classList.toggle('mirror', !!it.mirror);
   $('mirrorBtn').classList.toggle('on', !!it.mirror);
   updateSongbar();
+  updateLockUI();
   renderMixer();
   show('player');
   if (same) { renderLoops(); syncUI(); return; }
@@ -1950,6 +1962,7 @@ function renderLoops() {
     return `<button class="chip${sel ? ' on' : ''}" data-i="${i}" style="${st}">${esc(L.name)}</button>`;
   }).join('') +
     (song ? '<button class="chip add" data-add="1">＋ Sekcija čia</button>' : '<button class="chip add" data-add="1">＋ Loop\'as</button>');
+  updateLockUI();
   const on = $('loops').querySelector('.chip.on');
   if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   drawWave();
@@ -1963,6 +1976,8 @@ function selectLoop(i) {
   saveSoon(); renderLoops(); syncUI();
 }
 function addLoop() {
+  if (isLocked()) return toast('Užrakinta. Atrakink 🔒, kad pridėtum.');
+  remember('add' + performance.now());
   if (isSong()) return addSection();
   const d = M.duration; if (!d) return;
   const t = M.currentTime;
@@ -1987,6 +2002,7 @@ $('loops').addEventListener('click', e => {
     saveSoon(); renderLoops(); syncUI(); return;
   }
   if (i !== current.cur || endIdx() !== current.cur) return selectLoop(i);
+  if (isLocked()) return toast('Užrakinta. Atrakink 🔒, kad pervadintum ar ištrintum.');
   // paspaudus aktyvų: veiksmai su juo
   const song = isSong(), L = curLoop();
   $('sheetTitle').textContent = L.name + ' · ' + fmt(L.a) + '–' + fmt(L.b);
@@ -2004,6 +2020,7 @@ $('shCancel').onclick = closeSheet;
 $('shPresets').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   closeSheet();
+  remember('name' + performance.now());
   curLoop().name = b.dataset.p;
   renumberSections(); saveSoon(); renderLoops();
 });
@@ -2011,6 +2028,7 @@ $('shRename').onclick = () => {
   closeSheet();
   const n = prompt(isSong() ? 'Sekcijos pavadinimas' : 'Loop\'o pavadinimas', curLoop().name);
   if (n && n.trim()) {
+    remember('name' + performance.now());
     curLoop().name = n.trim().slice(0, 40);
     if (isSong()) renumberSections();
     saveSoon(); renderLoops();
@@ -2019,6 +2037,7 @@ $('shRename').onclick = () => {
 $('shDelete').onclick = () => {
   closeSheet();
   if (current.loops.length < 2 || !confirm('Ištrinti „' + curLoop().name + '“?')) return;
+  remember('del' + performance.now());
   if (isSong()) return deleteSection();
   current.loops.splice(current.cur, 1);
   selectLoop(Math.max(0, current.cur - 1));
@@ -2167,11 +2186,63 @@ $('pBack').onclick = async () => { cancelCount(); stopMetro(); M.pause(); await 
 $('pEdit').onclick = async () => { cancelCount(); stopMetro(); M.pause(); await flushSave(); openEdit(current, 'player'); };
 $('pAddVideo').onclick = () => openEdit(current, 'player');
 
+/* ================= 🔒 Užrakinimas ir ↶ atšaukimas (v11) =================
+   Užrakinus (saugoma įraše): A/B langeliai paslepiami, rankenėlių nebėra, sekcijų nepridėsi / neištrinsi / nepervadinsi.
+   Loop'ai, sekcijų pasirinkimas, „⇔ Kelios“, greitis ir kt. veikia kaip anksčiau.
+   Atšaukimas: prieš kiekvieną ribų / sekcijų pakeitimą įsimenama būsena (iki 30, tik kol įrašas atidarytas). */
+let undoStack = [], undoLast = { tag: '', t: 0 }, undoFor = null;
+const isLocked = () => !!(current && current.locked);
+function remember(tag) {
+  if (!current) return;
+  if (undoFor !== current.id) { undoStack = []; undoFor = current.id; }
+  const now = performance.now();
+  // tie patys pastūmimai iš eilės (pvz. kelis kartus „+.1“) – vienas atšaukimo žingsnis
+  if (tag && tag === undoLast.tag && now - undoLast.t < 1500) { undoLast.t = now; return; }
+  undoStack.push(JSON.stringify({ loops: current.loops, cur: current.cur, curEnd: current.curEnd }));
+  if (undoStack.length > 30) undoStack.shift();
+  undoLast = { tag, t: now };
+  updateLockUI();
+}
+function undo() {
+  if (!current || undoFor !== current.id || !undoStack.length) return;
+  const st = JSON.parse(undoStack.pop());
+  current.loops = st.loops; current.cur = clamp(st.cur | 0, 0, st.loops.length - 1); current.curEnd = st.curEnd;
+  undoLast = { tag: '', t: 0 };
+  clearRangeIfBad();
+  const R = isSong() ? loopAB() : curLoop();
+  if (M.currentTime < R.a || M.currentTime >= R.b) M.currentTime = R.a;
+  saveSoon(); renderLoops(); syncUI(); updateLockUI();
+  toast('Atšaukta');
+}
+function clearRangeIfBad() {
+  if (current.curEnd !== undefined && !(current.curEnd > current.cur && current.curEnd < current.loops.length)) current.curEnd = undefined;
+}
+function updateLockUI() {
+  if (!current) return;
+  const lk = isLocked();
+  if (undoFor !== current.id) { undoStack = []; undoFor = current.id; }
+  $('lockBtn').classList.toggle('on', lk);
+  $('lockBtn').textContent = lk ? '🔒 Užrakinta · bakstelk atrakinti' : '🔓 Ribos atrakintos';
+  $('lockBtn').setAttribute('aria-label', lk ? 'Atrakinti ribas' : 'Užrakinti ribas');
+  document.querySelector('.ab').classList.toggle('hidden', lk);
+  $('timeline').classList.toggle('locked', lk);
+  $('undoBtn').disabled = !undoStack.length;
+  const add = $('loops').querySelector('.chip.add'); if (add) add.classList.toggle('hidden', lk);
+}
+$('lockBtn').onclick = () => {
+  if (!current) return;
+  current.locked = !current.locked;
+  saveSoon(); updateLockUI();
+  toast(current.locked ? 'Užrakinta: ribų netyčia nepakeisi. Loop\'ai veikia.' : 'Atrakinta: ribas galima keisti');
+};
+$('undoBtn').onclick = undo;
+
 /* A arba B nustatymas.
    Fill'ams: perkėlus už kito galo, kitas galas pasislenka kartu (ilgis išlieka).
    Gabalams: sekcijos ribos susietos su kaimynėmis (pastūmus pradžią, ankstesnė sekcija baigiasi ten pat). */
-function setAB(which, v) {
-  const d = M.duration || 0; if (!d) return;
+function setAB(which, v, tag) {
+  const d = M.duration || 0; if (!d || isLocked()) return;
+  if (tag !== null) remember(tag || ('ab' + which));
   const L = curLoop();
   if (isSong()) {
     // kelių sekcijų loop'e A keičia pirmos sekcijos pradžią, B – paskutinės pabaigą
@@ -2203,9 +2274,9 @@ function setAB(which, v) {
 }
 document.querySelector('.ab').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.set) { setAB(b.dataset.set, snapT(M.currentTime, !M.paused)); return; }
+  if (b.dataset.set) { setAB(b.dataset.set, snapT(M.currentTime, !M.paused), 'set' + performance.now()); return; }
   const which = b.dataset.ab, L0 = isSong() ? loopAB() : curLoop();
-  setAB(which, (which === 'A' ? L0.a : L0.b) + (+b.dataset.d));
+  setAB(which, (which === 'A' ? L0.a : L0.b) + (+b.dataset.d), 'nudge' + which);
   // pastūmus ribą, parodom tą kadrą
   const L = isSong() ? loopAB() : curLoop();
   if (M.paused) M.currentTime = which === 'A' ? L.a : Math.max(L.a, L.b - 0.05);
@@ -2214,7 +2285,7 @@ document.querySelector('.ab').addEventListener('click', e => {
 /* Laiko juosta: tempk A/B rankenėles arba bakstelk, kad peršoktum */
 (() => {
   const tl = $('timeline');
-  let drag = null;
+  let drag = null, dragTag = '';           // dragTag: visas tempimas – vienas atšaukimo žingsnis
   const toTime = x => { const r = tl.getBoundingClientRect(), v = view(); return v.s + clamp((x - r.left) / r.width, 0, 1) * (v.e - v.s); };
   tl.addEventListener('pointerdown', e => {
     if (!M.duration) return;
@@ -2222,7 +2293,7 @@ document.querySelector('.ab').addEventListener('click', e => {
     const r = tl.getBoundingClientRect(), v = viewLock, L = isSong() ? loopAB() : curLoop();
     const xOf = t => r.left + (t - v.s) / (v.e - v.s) * r.width;
     const dA = Math.abs(e.clientX - xOf(L.a)), dB = Math.abs(e.clientX - xOf(L.b));
-    if (Math.min(dA, dB) < 26) drag = (dA < dB || (dA === dB && e.clientX < xOf(L.a))) ? 'A' : 'B';
+    if (Math.min(dA, dB) < 26 && !isLocked()) { drag = (dA < dB || (dA === dB && e.clientX < xOf(L.a))) ? 'A' : 'B'; dragTag = 'drag' + performance.now(); }
     else drag = 'seek';
     tl.setPointerCapture(e.pointerId);
     move(e);
@@ -2231,7 +2302,7 @@ document.querySelector('.ab').addEventListener('click', e => {
     if (!drag) return;
     const t = toTime(e.clientX);
     if (drag === 'seek') { M.currentTime = t; syncUI(); }
-    else { setAB(drag, snapT(t)); const R = isSong() ? loopAB() : curLoop(); if (M.paused) M.currentTime = drag === 'A' ? R.a : R.b; }
+    else { setAB(drag, snapT(t), dragTag); const R = isSong() ? loopAB() : curLoop(); if (M.paused) M.currentTime = drag === 'A' ? R.a : R.b; }
   }
   tl.addEventListener('pointermove', move);
   const end = () => { drag = null; viewLock = null; syncUI(); };
@@ -2883,7 +2954,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v10.9';
+const APP_VERSION = 'v11';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
