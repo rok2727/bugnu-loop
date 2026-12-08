@@ -163,7 +163,7 @@
   .gridbar #gridDone { flex: 0 0 44px; }
 
   .ab { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 14px 0; }
-  .abhead { display: flex; gap: 8px; margin: 10px 14px 0; }
+  .abhead { display: flex; gap: 8px; margin: 18px 14px 0; padding-top: 12px; border-top: 1px solid var(--line); }
   .abhead button { padding: 8px 12px; font-size: 13px; }
   .abhead #lockBtn { flex: 1; }
   .abhead #lockBtn.on { background: rgba(80, 200, 120, .18); color: #5fd38a; font-weight: 600; }
@@ -383,10 +383,6 @@
       <button id="gridDone" aria-label="Baigti taisyti tinklelį">✓</button>
     </div>
 
-    <div class="abhead">
-      <button id="lockBtn" aria-label="Užrakinti ribas">🔓 Ribos atrakintos</button>
-      <button id="undoBtn" aria-label="Atšaukti paskutinį ribų pakeitimą" disabled>↶ Atšaukti</button>
-    </div>
     <div class="ab">
       <div class="abbox">
         <div class="lbl" id="lblA">Loop'o pradžia</div>
@@ -422,6 +418,10 @@
       <button id="mirrorBtn">⇋ Veidrodis</button>
       <button id="coverBtn">📷 Viršelis</button>
       <button id="linkBtn">↗ Nuoroda</button>
+    </div>
+    <div class="abhead abfoot">
+      <button id="lockBtn" aria-label="Užrakinti ribas">🔓 Ribos atrakintos</button>
+      <button id="undoBtn" aria-label="Atšaukti paskutinį ribų pakeitimą" disabled>↶ Atšaukti</button>
     </div>
   </div>
 
@@ -2954,7 +2954,7 @@ renderList();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 // Versija rodoma sąrašo apačioje. Didelis atnaujinimas: v6, v7…; maža pataisa: v5.1, v5.2…
 // Keisti prieš kiekvieną įkėlimą (publikavimo skriptas be pakeistos versijos nekelia).
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v11.1';
 $('ver').textContent = 'DROOLP ' + APP_VERSION;
 </script>
 </body>
